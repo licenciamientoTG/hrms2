@@ -423,7 +423,7 @@ def incentives_dashboard_admin(request):
     TIPOS = ['Diesel', 'Encargado', 'Venta', 'Mistery']
     # TODO: agregar cuando estén listos: 'Auditoría', 'Rotación', 'Inventario', 'Otros'
     TIPOS_MANAGER = ['ECV']
-    from apps.incentives.constants import EXCEL_ORDER_LOOKUP
+    from apps.incentives.constants import EXCEL_ORDER_LOOKUP, RESPONSABLE_POR_ESTACION
 
     teams = {
         team_key: {'display': display_name, 'employees': [], 'gerente': None, 'subgerentes': [], 'jefe_zona': None}
@@ -513,6 +513,7 @@ def incentives_dashboard_admin(request):
                 'gerente': data['gerente'],
                 'subgerentes': data['subgerentes'],
                 'jefe_zona': data['jefe_zona'],
+                'responsable': RESPONSABLE_POR_ESTACION.get(tk),
                 'employees': data['employees'],
                 'tiene_captura': any(getattr(emp, 'incentivo_count', 0) > 0 for emp in data['employees']),
                 'team_key': tk,
@@ -600,7 +601,7 @@ def incentives_dashboard_zona(request):
     TIPOS = ['Diesel', 'Encargado', 'Venta', 'Mistery']
     # TODO: agregar cuando estén listos: 'Auditoría', 'Rotación', 'Inventario', 'Otros'
     TIPOS_MANAGER = ['ECV']
-    from apps.incentives.constants import EXCEL_ORDER_LOOKUP
+    from apps.incentives.constants import EXCEL_ORDER_LOOKUP, RESPONSABLE_POR_ESTACION
 
     try:
         jefe = Employee.objects.select_related('job_position').get(user=request.user)
@@ -661,6 +662,7 @@ def incentives_dashboard_zona(request):
                 'team': data['display'],
                 'gerente': data['gerente'],
                 'subgerentes': data['subgerentes'],
+                'responsable': RESPONSABLE_POR_ESTACION.get(tk),
                 'employees': data['employees'],
                 'tiene_captura': any(getattr(emp, 'incentivo_count', 0) > 0 for emp in data['employees']),
                 'team_key': tk,
