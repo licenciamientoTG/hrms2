@@ -1151,7 +1151,12 @@ def parsear_prenomina(request):
 @login_required
 @require_POST
 def guardar_prenomina(request):
-    """Guarda la prenómina parseada para una semana. Reemplaza si ya existía."""
+    """Guarda la prenómina parseada para una semana.
+
+    Se acumula sobre lo que ya existía: los números de empleado que ya
+    estaban cargados esa semana se ignoran (se conserva el registro
+    existente), solo se agregan los que son nuevos.
+    """
     if _get_rol_incentivos(request.user) != 'admin':
         return JsonResponse({'ok': False, 'error': 'Sin permiso'}, status=403)
 
@@ -1163,13 +1168,14 @@ def guardar_prenomina(request):
         if not semana_str or not filas:
             return JsonResponse({'ok': False, 'error': 'Datos incompletos'}, status=400)
         semana = date.fromisoformat(semana_str)
-        # Reemplazar si ya existe para esa semana
-        PrenominaUpload.objects.filter(semana=semana).delete()
-        upload = PrenominaUpload.objects.create(
+        upload, creado = PrenominaUpload.objects.get_or_create(
             semana=semana,
-            subido_por=request.user,
-            total_registros=len(filas),
+            defaults={'subido_por': request.user, 'total_registros': 0},
         )
+        numeros_existentes = set(upload.registros.values_list('numero', flat=True))
+        filas_nuevas = [f for f in filas if f['numero'] not in numeros_existentes]
+        ignorados = len(filas) - len(filas_nuevas)
+
         registros = [
             PrenominaRegistro(
                 upload=upload,
@@ -1189,14 +1195,20 @@ def guardar_prenomina(request):
                 estatus=f['estatus'],
                 neto=f['neto'],
             )
-            for f in filas
+            for f in filas_nuevas
         ]
         PrenominaRegistro.objects.bulk_create(registros)
 
-        # Recalcular montos de Mistery para esta semana según la prenómina recién guardada
+        if not creado:
+            upload.subido_por = request.user
+        upload.total_registros = upload.registros.count()
+        upload.save(update_fields=['total_registros', 'subido_por'])
+
+        # Recalcular montos de Mistery/Venta con el acumulado completo de la semana
+        # (no solo lo recién subido, para mantener correctos a los empleados ya cargados antes)
         prenomina_lookup = {
-            f['numero']: (float(f['dias_vacaciones']), float(f['dias_incapacidad']), float(f['dias_falta']))
-            for f in filas
+            r['numero']: (float(r['dias_vacaciones']), float(r['dias_incapacidad']), float(r['dias_falta']))
+            for r in upload.registros.values('numero', 'dias_vacaciones', 'dias_incapacidad', 'dias_falta')
         }
         cfg = ConfiguracionIncentivos.get()
         emp_numbers = {
@@ -1231,7 +1243,7 @@ def guardar_prenomina(request):
                 reg.monto = monto
                 reg.save(update_fields=['monto'])
 
-        return JsonResponse({'ok': True, 'total': len(registros)})
+        return JsonResponse({'ok': True, 'total': len(registros), 'ignorados': ignorados})
     except Exception as e:
         return JsonResponse({'ok': False, 'error': str(e)}, status=400)
 
