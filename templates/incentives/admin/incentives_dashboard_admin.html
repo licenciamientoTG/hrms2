@@ -89,6 +89,10 @@
                 title="Capturar faltantes del F8 FALTANTES (Respuestas) para esta semana">
           <i class="fas fa-cloud-download-alt"></i>
         </button>
+        <button id="btn-capturar-incidencias-gmail" class="btn btn-outline-primary btn-sm" type="button"
+                title="Capturar incidencias en cortes desde el correo de Gmail (si ya lo subieron, sin esperar al cron de la 1pm)">
+          <i class="fas fa-envelope-open-text"></i>
+        </button>
         {% endif %}
         <div class="input-group" style="max-width: 300px;">
           <span class="input-group-text"><i class="fas fa-search"></i></span>
@@ -105,6 +109,7 @@
             <th>ESTACIÓN</th>
             <th>GERENTE / SUBGERENTE</th>
             <th>JEFE DE ZONA</th>
+            <th>RESPONSABLE</th>
             <th style="width:80px;" class="text-center">CAPTURA</th>
           </tr>
         </thead>
@@ -127,6 +132,7 @@
               {% endif %}
             </td>
             <td class="text-muted" style="font-size:13px;">{{ item.jefe_zona|default:"-" }}</td>
+            <td class="text-muted" style="font-size:13px;">{{ item.responsable|default:"-" }}</td>
             <td class="text-center">
               {% if item.tiene_captura %}
                 <span title="Ya hay incentivos registrados esta semana" style="display:inline-block; width:10px; height:10px; background:#28a745; border-radius:50%;"></span>
@@ -134,7 +140,7 @@
             </td>
           </tr>
           <tr class="incentives-detail-row d-none" data-dept-id="{{ forloop.counter }}" data-team-key="{{ item.team_key }}">
-            <td colspan="5" class="p-0">
+            <td colspan="6" class="p-0">
               <div class="incentives-detail-container px-3 py-2">
 
                 {# ── Selector de evaluado Mistery (solo si la estación ganó) ── #}
@@ -213,7 +219,7 @@
           </tr>
           {% empty %}
           <tr>
-            <td colspan="5" class="text-center text-muted">No hay equipos registrados</td>
+            <td colspan="6" class="text-center text-muted">No hay equipos registrados</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -276,7 +282,7 @@
           <input type="week" id="prenomina-semana" class="form-control form-control-sm" style="max-width:220px;">
           <div id="prenomina-semana-warning" class="alert alert-warning py-2 px-3 mt-2 d-none" style="max-width:540px;">
             <i class="fas fa-exclamation-triangle me-2"></i>
-            Esta semana ya tiene prenómina cargada. Si subes un nuevo archivo <strong>se reemplazará</strong>.
+            Esta semana ya tiene prenómina cargada. Si subes un archivo nuevo, <strong>se agregará</strong> a lo existente.
           </div>
         </div>
         {# ── Datos existentes de la semana ── #}
@@ -567,8 +573,11 @@
         });
         const data = await res.json();
         if (!data.ok) throw new Error(data.error || 'Error al guardar');
+        const extra = data.ignorados > 0
+          ? ` (${data.ignorados} ignorado${data.ignorados > 1 ? 's' : ''} por número de empleado ya cargado)`
+          : '';
         document.getElementById('prenomina-footer-msg').innerHTML =
-          `<i class="fas fa-check-circle text-success me-1"></i>${data.total} registros guardados correctamente.`;
+          `<i class="fas fa-check-circle text-success me-1"></i>${data.total} registros guardados correctamente${extra}.`;
         btn.classList.add('d-none');
         document.getElementById('prenomina-preview-card').classList.add('d-none');
         SEMANAS_CON_PRENOMINA.add(semana);

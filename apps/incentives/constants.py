@@ -126,6 +126,51 @@ STATION_TEAMS = {
     'Colosio': 'Colosio',
 }
 
+# Responsable (nivel arriba del Jefe de Zona) por estación — dato de negocio,
+# no se deriva de Employee/leader_fk.
+RESPONSABLE_POR_ESTACION = {
+    # Marcela Bravo — Zonas 3 y 4
+    'Gabriela Mistral': 'Marcela Bravo',
+    'Colosio':          'Marcela Bravo',
+    'Jesus Maria':      'Marcela Bravo',
+    'Puertecito':       'Marcela Bravo',
+    'San Rafael':       'Marcela Bravo',
+    'Picachos':         'Marcela Bravo',
+    'Ventanas':         'Marcela Bravo',
+    'Clara':            'Marcela Bravo',
+    'Ejercito':         'Marcela Bravo',
+    'Fuentes':          'Marcela Bravo',
+    'Satelite':         'Marcela Bravo',
+    'Solis':            'Marcela Bravo',
+    'Santiago':         'Marcela Bravo',
+    'Praxedis':         'Marcela Bravo',
+    'Jarudo':           'Marcela Bravo',
+    '1376':             'Marcela Bravo',  # Delicias
+    '12900':            'Marcela Bravo',  # El Castaño
+    # Jonathan Garcia — Zonas 1, 2 y J
+    '5170':             'Jonathan Garcia',  # Plutarco
+    '11007':            'Jonathan Garcia',  # Aguascalientes/Independencia
+    '2172':             'Jonathan Garcia',  # Parral
+    '9235':             'Jonathan Garcia',  # Aeronáutica
+    '9885':             'Jonathan Garcia',  # Custodia
+    '9191':             'Jonathan Garcia',  # Electrolux
+    '7167':             'Jonathan Garcia',  # Miguel de la Madrid
+    '6410':             'Jonathan Garcia',  # Misiones
+    '8244':             'Jonathan Garcia',  # Permuta
+    '6947':             'Jonathan Garcia',  # Puerto de Palos
+    '9893':             'Jonathan Garcia',  # Anapra
+    '5465':             'Jonathan Garcia',  # Aztecas
+    '4179':             'Jonathan Garcia',  # Gemela Chica
+    '4188':             'Jonathan Garcia',  # Gemela Grande
+    '23214':            'Jonathan Garcia',  # Hermanos Escobar
+    '1149':             'Jonathan Garcia',  # Lerdo
+    '2526':             'Jonathan Garcia',  # Lopez Mateos
+    '5317':             'Jonathan Garcia',  # Municipio Libre
+    'Travel Center':    'Jonathan Garcia',
+    '1163':             'Jonathan Garcia',  # Tecnológico
+    'Villahumada':      'Jonathan Garcia',  # Villa Ahumada
+}
+
 # Mapeo de códigos numéricos del Excel → key en STATION_TEAMS
 # Para las estaciones cuyo Employee.team usa clave de texto, no número.
 EXCEL_CODE_TO_TEAM_KEY = {

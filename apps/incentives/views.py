@@ -423,7 +423,7 @@ def incentives_dashboard_admin(request):
     TIPOS = ['Diesel', 'Encargado', 'Venta', 'Mistery']
     # TODO: agregar cuando estén listos: 'Auditoría', 'Rotación', 'Inventario', 'Otros'
     TIPOS_MANAGER = ['ECV']
-    from apps.incentives.constants import EXCEL_ORDER_LOOKUP
+    from apps.incentives.constants import EXCEL_ORDER_LOOKUP, RESPONSABLE_POR_ESTACION
 
     teams = {
         team_key: {'display': display_name, 'employees': [], 'gerente': None, 'subgerentes': [], 'jefe_zona': None}
@@ -513,6 +513,7 @@ def incentives_dashboard_admin(request):
                 'gerente': data['gerente'],
                 'subgerentes': data['subgerentes'],
                 'jefe_zona': data['jefe_zona'],
+                'responsable': RESPONSABLE_POR_ESTACION.get(tk),
                 'employees': data['employees'],
                 'tiene_captura': any(getattr(emp, 'incentivo_count', 0) > 0 for emp in data['employees']),
                 'team_key': tk,
@@ -600,7 +601,7 @@ def incentives_dashboard_zona(request):
     TIPOS = ['Diesel', 'Encargado', 'Venta', 'Mistery']
     # TODO: agregar cuando estén listos: 'Auditoría', 'Rotación', 'Inventario', 'Otros'
     TIPOS_MANAGER = ['ECV']
-    from apps.incentives.constants import EXCEL_ORDER_LOOKUP
+    from apps.incentives.constants import EXCEL_ORDER_LOOKUP, RESPONSABLE_POR_ESTACION
 
     try:
         jefe = Employee.objects.select_related('job_position').get(user=request.user)
@@ -661,6 +662,7 @@ def incentives_dashboard_zona(request):
                 'team': data['display'],
                 'gerente': data['gerente'],
                 'subgerentes': data['subgerentes'],
+                'responsable': RESPONSABLE_POR_ESTACION.get(tk),
                 'employees': data['employees'],
                 'tiene_captura': any(getattr(emp, 'incentivo_count', 0) > 0 for emp in data['employees']),
                 'team_key': tk,
@@ -1149,7 +1151,12 @@ def parsear_prenomina(request):
 @login_required
 @require_POST
 def guardar_prenomina(request):
-    """Guarda la prenómina parseada para una semana. Reemplaza si ya existía."""
+    """Guarda la prenómina parseada para una semana.
+
+    Se acumula sobre lo que ya existía: los números de empleado que ya
+    estaban cargados esa semana se ignoran (se conserva el registro
+    existente), solo se agregan los que son nuevos.
+    """
     if _get_rol_incentivos(request.user) != 'admin':
         return JsonResponse({'ok': False, 'error': 'Sin permiso'}, status=403)
 
@@ -1161,13 +1168,14 @@ def guardar_prenomina(request):
         if not semana_str or not filas:
             return JsonResponse({'ok': False, 'error': 'Datos incompletos'}, status=400)
         semana = date.fromisoformat(semana_str)
-        # Reemplazar si ya existe para esa semana
-        PrenominaUpload.objects.filter(semana=semana).delete()
-        upload = PrenominaUpload.objects.create(
+        upload, creado = PrenominaUpload.objects.get_or_create(
             semana=semana,
-            subido_por=request.user,
-            total_registros=len(filas),
+            defaults={'subido_por': request.user, 'total_registros': 0},
         )
+        numeros_existentes = set(upload.registros.values_list('numero', flat=True))
+        filas_nuevas = [f for f in filas if f['numero'] not in numeros_existentes]
+        ignorados = len(filas) - len(filas_nuevas)
+
         registros = [
             PrenominaRegistro(
                 upload=upload,
@@ -1187,14 +1195,20 @@ def guardar_prenomina(request):
                 estatus=f['estatus'],
                 neto=f['neto'],
             )
-            for f in filas
+            for f in filas_nuevas
         ]
         PrenominaRegistro.objects.bulk_create(registros)
 
-        # Recalcular montos de Mistery para esta semana según la prenómina recién guardada
+        if not creado:
+            upload.subido_por = request.user
+        upload.total_registros = upload.registros.count()
+        upload.save(update_fields=['total_registros', 'subido_por'])
+
+        # Recalcular montos de Mistery/Venta con el acumulado completo de la semana
+        # (no solo lo recién subido, para mantener correctos a los empleados ya cargados antes)
         prenomina_lookup = {
-            f['numero']: (float(f['dias_vacaciones']), float(f['dias_incapacidad']), float(f['dias_falta']))
-            for f in filas
+            r['numero']: (float(r['dias_vacaciones']), float(r['dias_incapacidad']), float(r['dias_falta']))
+            for r in upload.registros.values('numero', 'dias_vacaciones', 'dias_incapacidad', 'dias_falta')
         }
         cfg = ConfiguracionIncentivos.get()
         emp_numbers = {
@@ -1229,7 +1243,7 @@ def guardar_prenomina(request):
                 reg.monto = monto
                 reg.save(update_fields=['monto'])
 
-        return JsonResponse({'ok': True, 'total': len(registros)})
+        return JsonResponse({'ok': True, 'total': len(registros), 'ignorados': ignorados})
     except Exception as e:
         return JsonResponse({'ok': False, 'error': str(e)}, status=400)
 
@@ -2827,6 +2841,34 @@ def capturar_faltantes_f8(request):
     ])
 
     return JsonResponse({'ok': True, 'total_estaciones': len(totales)})
+
+
+@login_required
+@require_POST
+def capturar_incidencias_gmail(request):
+    """
+    Acción manual: busca en Gmail el correo de incidencias/correcciones de
+    corte más reciente y guarda las semanas nuevas (las que ya existen se
+    omiten, igual que el cron). Útil cuando Walter sube el Excel antes de
+    la hora en que corre el cron (1pm los lunes).
+    """
+    from apps.incentives.gmail_incidencias_service import importar_y_guardar_incidencias
+
+    rol = _get_rol_incentivos(request.user)
+    if rol not in ('admin', 'operaciones'):
+        return JsonResponse({'ok': False, 'error': 'Sin permiso'}, status=403)
+
+    resultado = importar_y_guardar_incidencias(subido_por=request.user)
+    if resultado['error']:
+        return JsonResponse({'ok': False, 'error': resultado['error']})
+
+    semanas_nuevas = [s for s in resultado['semanas'] if not s['omitida']]
+    return JsonResponse({
+        'ok': True,
+        'semanas_nuevas': [s['semana'].isoformat() for s in semanas_nuevas],
+        'total_guardados': resultado['total_guardados'],
+        'total_sin_match': resultado['total_sin_match'],
+    })
 
 
 @login_required
