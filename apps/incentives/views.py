@@ -3848,6 +3848,11 @@ def exportar_ecv_excel(request):
         _border_outline(ws, 9, 4, 9, 8)
         _border_outline(ws, 10, 4, 10, 5)
         _border_outline(ws, 10, 6, 10, 8)
+        # Mínimo/Objetivo/Excelente (J-L): cuadrícula en encabezado y sub-encabezado.
+        _border_range(ws, 9, 10, 10, 12)
+        # Evaluación Final: O9:P9 (combinada) un solo cuadro; O10/P10 cada una con su borde.
+        _border_outline(ws, 9, 15, 9, 16)
+        _border_range(ws, 10, 15, 10, 16)
 
         # Centrado horizontal (además del vertical ya aplicado) en las celdas
         # de datos — mismos rangos dinámicos que los bordes.
