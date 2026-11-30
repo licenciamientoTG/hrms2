@@ -4,6 +4,7 @@ from .views import (
     vacation_form_user,
     vacation_form_manager,
     vacation_form_rh,
+    vacation_finalize_all,
     vacation_export_csv,
     vacation_cancel_user,
     vacation_edit_user,
@@ -18,6 +19,7 @@ urlpatterns = [
     path('mis-solicitudes/<int:pk>/editar/', vacation_edit_user, name='vacation_edit_user'),
     path('gestion/', vacation_form_manager, name='vacation_form_manager'), # Manager (No admin)
     path('capital-humano/', vacation_form_rh, name='vacation_form_rh'),   # RH (Superuser)
+    path('capital-humano/finalizar-todas/', vacation_finalize_all, name='vacation_finalize_all'),
     path('capital-humano/exportar/', vacation_export_csv, name='vacation_export_csv'),
     path('capital-humano/dias-festivos/', dias_festivos_api, name='dias_festivos_api'),
     path('capital-humano/dias-festivos/<int:pk>/', dia_festivo_delete, name='dia_festivo_delete'),

@@ -546,9 +546,9 @@ def recibir_datos1(request):
 
             if not changed_fields:
                 _apply_seniority(existing, seniority_raw, overwrite=True)
-                if existing.leader_fk_id is None and lider:
+                if lider and (existing.leader_fk_id is None or not existing.leader_fk.is_active):
                     lider_emp = _resolve_leader_fk(lider)
-                    if lider_emp:
+                    if lider_emp and lider_emp.id != existing.leader_fk_id:
                         existing.leader_fk = lider_emp
                         existing.save(update_fields=['leader_fk'])
                 # Si es activo pero perdió el usuario por error previo, recrearlo
@@ -561,9 +561,9 @@ def recibir_datos1(request):
                 setattr(existing, f, incoming_defaults[f])
             existing.save(update_fields=changed_fields)
             _apply_seniority(existing, seniority_raw, overwrite=True)
-            if 'leader' in changed_fields or existing.leader_fk_id is None:
+            if 'leader' in changed_fields or existing.leader_fk_id is None or not existing.leader_fk.is_active:
                 lider_emp = _resolve_leader_fk(lider)
-                if lider_emp:
+                if lider_emp and lider_emp.id != existing.leader_fk_id:
                     existing.leader_fk = lider_emp
                     existing.save(update_fields=['leader_fk'])
 

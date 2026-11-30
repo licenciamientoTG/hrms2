@@ -1,4 +1,5 @@
 from django.shortcuts import render, redirect, get_object_or_404
+from django.urls import reverse
 from django.contrib.auth.decorators import login_required, user_passes_test
 from apps.employee.models import Employee
 from .models import VacationRequest, DiaInhabil
@@ -15,6 +16,7 @@ from django.views.decorators.http import require_http_methods
 import csv
 import re
 import json
+from urllib.parse import urlencode
 
 # ==========================================
 # HELPERS: Lógica de líder (campo leader)
@@ -1059,6 +1061,18 @@ def vacation_form_rh(request):
         .distinct().order_by('company')
     )
 
+    # Cuántas solicitudes "Autorizadas" (pendientes de finalizar) hay con los filtros actuales
+    authorized_qs = VacationRequest.objects.filter(status='authorized')
+    if estado in _ESTADO_TIPO_MAP:
+        authorized_qs = authorized_qs.filter(tipo_solicitud=_ESTADO_TIPO_MAP[estado][1])
+    elif tipo:
+        authorized_qs = authorized_qs.filter(tipo_solicitud=tipo)
+    if q:
+        authorized_qs = authorized_qs.filter(Q(id__icontains=q) | Q(user__first_name__icontains=q) | Q(user__last_name__icontains=q))
+    if company:
+        authorized_qs = authorized_qs.filter(user__employee__company=company)
+    authorized_count = authorized_qs.count()
+
     page_obj = Paginator(qs, 20).get_page(request.GET.get('page'))
 
     for r in page_obj.object_list:
@@ -1130,9 +1144,51 @@ def vacation_form_rh(request):
         'q': q,
         'company': company,
         'companies': companies,
+        'authorized_count': authorized_count,
         'calendar_events_json': json.dumps(calendar_events_rh),
     }
     return render(request, 'vacations/admin/vacation_form_admin.html', context)
+
+
+# ==========================================
+# 4b. FINALIZAR TODAS (RH) - acción masiva
+# ==========================================
+@user_passes_test(lambda u: u.is_staff and u.has_perm('vacations.Modulo_vacaciones'))
+def vacation_finalize_all(request):
+    if request.method != 'POST':
+        return redirect('vacation_form_rh')
+
+    estado  = request.POST.get('estado', '')
+    tipo    = request.POST.get('tipo', '').strip()
+    q       = request.POST.get('q', '').strip()
+    company = request.POST.get('company', '').strip()
+
+    _ESTADO_TIPO_MAP = {
+        'authorized_vacaciones': 'Vacaciones',
+        'authorized_permiso':    'Permiso sin Goce de Sueldo',
+        'authorized_homeoffice': 'Home Office',
+    }
+
+    qs = VacationRequest.objects.filter(status='authorized')
+    if estado in _ESTADO_TIPO_MAP:
+        qs = qs.filter(tipo_solicitud=_ESTADO_TIPO_MAP[estado])
+    elif tipo:
+        qs = qs.filter(tipo_solicitud=tipo)
+    if q:
+        qs = qs.filter(Q(id__icontains=q) | Q(user__first_name__icontains=q) | Q(user__last_name__icontains=q))
+    if company:
+        qs = qs.filter(user__employee__company=company)
+
+    total = qs.count()
+    qs.update(status='approved')
+
+    if total:
+        messages.success(request, f'{total} solicitud(es) finalizada(s) correctamente.')
+    else:
+        messages.info(request, 'No había solicitudes autorizadas pendientes de finalizar con estos filtros.')
+
+    params = urlencode({'estado': estado, 'tipo': tipo, 'q': q, 'company': company})
+    return redirect(f"{reverse('vacation_form_rh')}?{params}")
 
 
 # ==========================================

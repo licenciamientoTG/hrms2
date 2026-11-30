@@ -3829,6 +3829,501 @@ def exportar_ecv_excel(request):
 
 
 @login_required
+def exportar_ecv_pdf(request):
+    """Descarga en PDF el bloque 'Cálculo de Compensación Variable' de la
+    semana para la(s) estación(es) permitidas al usuario — mismos roles y
+    mismo límite de estaciones que exportar_ecv_excel, pero en un formato
+    que gerentes/subgerentes pueden abrir sin Excel."""
+    from datetime import date, timedelta
+    from io import BytesIO
+    from django.http import HttpResponse
+    from reportlab.lib.pagesizes import letter, landscape
+    from reportlab.lib import colors
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.lib.enums import TA_CENTER
+    from reportlab.lib.utils import ImageReader
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak, KeepTogether
+    from django.contrib.staticfiles import finders
+    from apps.incentives.constants import EXCEL_ORDER_LOOKUP
+
+    # Mismos logos y misma técnica (ImageReader + drawImage sobre el canvas)
+    # que el resto de PDFs del proyecto (ver generar_constancia_laboral en
+    # apps/forms_requests/views.py), en vez de un flowable de imagen.
+    logo_path = finders.find('template/img/logos/logo_sencillo.png')
+    isologo_path = finders.find('template/img/logos/ISOLOGO.png')
+
+    rol = _get_rol_incentivos(request.user)
+    if rol not in ('admin', 'operaciones', 'zona', 'gerente'):
+        return redirect('incentives_dashboard')
+
+    teams_permitidos = None
+    if rol == 'zona':
+        try:
+            jefe = Employee.objects.select_related('job_position').get(user=request.user)
+            teams_permitidos = _teams_del_jefe_zona(jefe)
+        except Employee.DoesNotExist:
+            teams_permitidos = set()
+    elif rol == 'gerente':
+        try:
+            gerente_emp = Employee.objects.get(user=request.user)
+            team_key_propio = (gerente_emp.team or '').strip()
+            teams_permitidos = {team_key_propio} if team_key_propio else set()
+        except Employee.DoesNotExist:
+            teams_permitidos = set()
+
+    semana_str = request.GET.get('semana')
+    today = date.today()
+    if semana_str:
+        try:
+            week_start = date.fromisoformat(semana_str)
+        except ValueError:
+            week_start = today - timedelta(days=today.weekday())
+    else:
+        week_start = today - timedelta(days=today.weekday())
+
+    resultado = _calcular_ecv_semana(week_start)
+    semana_num = week_start.isocalendar()[1]
+
+    INDICADORES = [
+        ('venta_gas',    'Venta Gasolina',       'num'),
+        ('venta_diesel', 'Venta Diésel',         'num'),
+        ('mistery',      'Mistery Shopper',      'pct'),
+        ('faltante',     'Faltante',             'money'),
+        ('incidencia',   'Incidencia en cortes', 'count'),
+    ]
+
+    team_keys = sorted(STATION_TEAMS.keys(), key=lambda tk: EXCEL_ORDER_LOOKUP.get(tk, (9999, tk))[0])
+    if teams_permitidos is not None:
+        team_keys = [tk for tk in team_keys if tk in teams_permitidos]
+    estaciones_filtro = request.GET.get('estaciones')
+    if estaciones_filtro:
+        filtro_set = {tk for tk in estaciones_filtro.split(',') if tk}
+        team_keys = [tk for tk in team_keys if tk in filtro_set]
+
+    # Mismas fuentes que las hojas "Ventas y Mistery" / "Incidencias" /
+    # "Faltantes" del Excel ECV, para agregarlas debajo de la tabla de cada
+    # estación en vez de como hojas aparte (el PDF es de una sola página por
+    # estación, no un libro).
+    week_end = week_start + timedelta(days=6)
+    if week_start.month == week_end.month:
+        mes_principal = week_start.replace(day=1)
+    else:
+        inicio_mes2 = (date(week_start.year + 1, 1, 1) if week_start.month == 12
+                        else date(week_start.year, week_start.month + 1, 1))
+        dias_mes1 = (inicio_mes2 - week_start).days
+        dias_mes2 = 7 - dias_mes1
+        mes_principal = (week_start if dias_mes1 >= dias_mes2 else week_end).replace(day=1)
+
+    ppto_mes = {r.team_key: r for r in PresupuestoVenta.objects.filter(mes=mes_principal)}
+    ventas_sem = {v.team_key: v for v in IndicadorVentaSemanal.objects.filter(week_start=week_start)}
+
+    semana_domingo_inc = week_start - timedelta(days=1)
+    incidencias_por_team = {}
+    for r in IncidenciaRegistro.objects.filter(semana=semana_domingo_inc, estacion_key__in=team_keys).order_by('fecha'):
+        incidencias_por_team.setdefault(r.estacion_key, []).append(r)
+
+    from apps.incentives.faltantes_service import leer_faltantes_f8_abiertos_detalle
+    filas_falt, error_falt = leer_faltantes_f8_abiertos_detalle()
+    faltantes_por_team = {}
+    if not error_falt:
+        for f in filas_falt:
+            faltantes_por_team.setdefault(f['team_key'], []).append(f)
+        for lst in faltantes_por_team.values():
+            lst.sort(key=lambda f: (f['fecha'] or date.min))
+
+    def _fmt(value, kind):
+        if value is None:
+            return 'N/A'
+        if kind == 'pct':
+            return f'{value:,.2f}%'
+        if kind == 'money':
+            return f'-${-value:,.2f}' if value < 0 else f'${value:,.2f}'
+        return f'{value:,.0f}'
+
+    def _semaforo(alcance, umin, uobj, uexc, mayor_es_mejor):
+        if alcance is None or umin is None or uobj is None or uexc is None:
+            return colors.white
+        if mayor_es_mejor:
+            if alcance < umin: return colors.HexColor('#FFC7CE')
+            if alcance < uobj: return colors.HexColor('#FFEB9C')
+            if alcance < uexc: return colors.HexColor('#C6EFCE')
+            return colors.HexColor('#B4C6E7')
+        else:
+            if alcance <= uexc: return colors.HexColor('#B4C6E7')
+            if alcance <= uobj: return colors.HexColor('#C6EFCE')
+            if alcance <= umin: return colors.HexColor('#FFEB9C')
+            return colors.HexColor('#FFC7CE')
+
+    page_w, page_h = landscape(letter)
+
+    def _draw_header(cnv, _doc):
+        """Dibuja los logos en la franja superior de cada página (una por
+        estación) — misma técnica de ImageReader + drawImage que el sello en
+        las constancias, para no mezclar un segundo mecanismo de imágenes."""
+        y = page_h - 50
+        if logo_path:
+            img = ImageReader(logo_path)
+            iw, ih = img.getSize()
+            h = 40
+            cnv.drawImage(img, 24, y, width=h * iw / ih, height=h,
+                          preserveAspectRatio=True, mask='auto')
+        if isologo_path:
+            img2 = ImageReader(isologo_path)
+            iw2, ih2 = img2.getSize()
+            h2 = 36
+            cnv.drawImage(img2, 70, y + 2, width=h2 * iw2 / ih2, height=h2,
+                          preserveAspectRatio=True, mask='auto')
+
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=landscape(letter),
+                             leftMargin=24, rightMargin=24, topMargin=60, bottomMargin=24)
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle('ECVTitle', parent=styles['Heading1'], alignment=TA_CENTER,
+                                  textColor=colors.white, fontSize=16, leading=18)
+
+    elements = []
+    for idx, team_key in enumerate(team_keys):
+        est = resultado.get(team_key)
+        if not est:
+            continue
+        nombre = STATION_TEAMS[team_key]
+        if idx > 0:
+            elements.append(PageBreak())
+
+        header_tbl = Table([[Paragraph('Cálculo de Compensación Variable', title_style)]], colWidths=[700])
+        header_tbl.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#002060')),
+            ('TOPPADDING', (0, 0), (-1, -1), 10),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 10),
+        ]))
+        elements.append(header_tbl)
+        elements.append(Spacer(1, 12))
+
+        FILL_LABEL = colors.HexColor('#ECF5D7')
+        FILL_MIN, FONT_MIN = colors.HexColor('#FFEB9C'), colors.HexColor('#9C5700')
+        FILL_OBJ, FONT_OBJ = colors.HexColor('#C6EFCE'), colors.HexColor('#006100')
+        FILL_EXC, FONT_EXC = colors.HexColor('#8EA9DB'), colors.HexColor('#1F3864')
+
+        # Mismos campos y orden que las filas 3/5/6 del Excel ECV: Periodo
+        # Evaluado arriba; Departamento (team_key) + Bono Gerente y Estación
+        # (nombre) + Bono Subgerente debajo, en la misma fila cada par.
+        info_tbl = Table([
+            ['Periodo Evaluado:', f'Semana: {semana_num}', '', ''],
+            ['Departamento:', team_key, 'Bono Gerente', f"${est['bono_gerente']:,.2f}"],
+            ['Estación:', nombre, 'Bono Subgerente', f"${est['bono_subgerente']:,.2f}"],
+        ], colWidths=[100, 250, 130, 220])
+        info_tbl.setStyle(TableStyle([
+            ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, -1), 9),
+            ('BOX', (0, 0), (1, -1), 0.75, colors.black),
+            ('GRID', (0, 0), (1, -1), 0.5, colors.grey),
+            ('BOX', (2, 1), (3, 2), 0.75, colors.black),
+            ('INNERGRID', (2, 1), (3, 2), 0.5, colors.HexColor('#5B8DEF')),
+            ('BACKGROUND', (1, 1), (1, 2), colors.HexColor('#E5FCFF')),
+            ('BACKGROUND', (2, 1), (3, 2), colors.HexColor('#034EA2')),
+            ('TEXTCOLOR', (2, 1), (3, 2), colors.white),
+            ('FONTNAME', (2, 1), (3, 2), 'Helvetica-Bold'),
+            ('ALIGN', (2, 1), (3, 2), 'CENTER'),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 6),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ('LEFTPADDING', (0, 0), (-1, -1), 6),
+        ]))
+        elements.append(info_tbl)
+        elements.append(Spacer(1, 16))
+
+        cat_bono = est['categoria_bono'] or est['categoria']
+        head_row1 = [f'Categoría ({cat_bono})', 'Ponderación', '', 'Resultados', '', '',
+                     'Mínimo', 'Objetivo', 'Excelente', 'Evaluación Final', '']
+        head_row2 = ['Indicador (KPI)', 'Valor %', 'Valor %', 'Alcance', 'Objetivo', '% Logro',
+                     '80%', '100%', '120%', 'Cálculo', 'Valor (%)']
+        data = [head_row1, head_row2]
+        row_colors = []
+        sum_ponderacion = 0.0
+        indicadores = est['indicadores']
+        for key, label, _tipo in INDICADORES:
+            d = indicadores.get(key)
+            if d is None:
+                continue
+            ponderacion = d.get('ponderacion')
+            if ponderacion is not None:
+                sum_ponderacion += ponderacion
+            mayor_es_mejor = key in ('venta_gas', 'venta_diesel', 'mistery')
+
+            if key in ('venta_gas', 'venta_diesel'):
+                alcance_fmt = _fmt(d.get('alcance_raw'), 'num')
+                objetivo_fmt = _fmt(d.get('objetivo_raw'), 'num')
+                logro_val = d.get('alcance')
+                umbral_kind = 'pct'
+            elif key == 'mistery':
+                alcance_fmt = _fmt(d.get('alcance_raw'), 'pct')
+                objetivo_fmt = _fmt(d.get('objetivo_raw'), 'pct')
+                logro_val = d.get('alcance')
+                umbral_kind = 'pct'
+            elif key == 'faltante':
+                alcance_fmt = _fmt(d.get('alcance'), 'money')
+                objetivo_fmt = _fmt(d.get('umbral_objetivo'), 'money')
+                logro_val = d.get('calculo')
+                umbral_kind = 'money'
+            else:  # incidencia
+                alcance_fmt = _fmt(d.get('alcance'), 'count')
+                objetivo_fmt = _fmt(d.get('umbral_objetivo'), 'count')
+                logro_val = d.get('calculo')
+                umbral_kind = 'count'
+
+            fill = _semaforo(d.get('alcance'), d.get('umbral_minimo'), d.get('umbral_objetivo'),
+                              d.get('umbral_excelente'), mayor_es_mejor)
+            data.append([
+                label,
+                _fmt(ponderacion, 'pct'),
+                _fmt(ponderacion * 1.2 if ponderacion is not None else None, 'pct'),
+                alcance_fmt,
+                objetivo_fmt,
+                _fmt(logro_val, 'pct'),
+                _fmt(d.get('umbral_minimo'), umbral_kind),
+                _fmt(d.get('umbral_objetivo'), umbral_kind),
+                _fmt(d.get('umbral_excelente'), umbral_kind),
+                _fmt(d.get('calculo'), 'pct'),
+                _fmt(d.get('valor'), 'pct'),
+            ])
+            row_colors.append(fill)
+
+        data.append(['', _fmt(sum_ponderacion, 'pct'), _fmt(sum_ponderacion * 1.2, 'pct'),
+                     '', '', '', '', '', '', 'Puntos', _fmt(est['total_puntos'], 'pct')])
+
+        n_ind_rows = len(row_colors)
+        colWidths = [120, 50, 50, 65, 60, 55, 55, 55, 55, 55, 55]
+        tbl = Table(data, colWidths=colWidths, repeatRows=2)
+        style = [
+            ('SPAN', (1, 0), (2, 0)),
+            ('SPAN', (3, 0), (5, 0)),
+            ('SPAN', (9, 0), (10, 0)),
+            ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+            ('BACKGROUND', (0, 0), (-1, 1), colors.HexColor('#023874')),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#002060')),
+            ('TEXTCOLOR', (0, 0), (-1, 1), colors.white),
+            ('FONTNAME', (0, 0), (-1, 1), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, -1), 7.5),
+            ('ALIGN', (1, 0), (-1, -1), 'CENTER'),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+            # Columnas con relleno "etiqueta" (igual a FILL_LABEL en el Excel):
+            # Indicador, Valor %/%x1.2, Cálculo, Valor (%).
+            ('BACKGROUND', (0, 2), (0, 1 + n_ind_rows), FILL_LABEL),
+            ('BACKGROUND', (1, 2), (2, 1 + n_ind_rows), FILL_LABEL),
+            ('BACKGROUND', (9, 2), (10, 1 + n_ind_rows), FILL_LABEL),
+            ('FONTNAME', (0, 2), (0, 1 + n_ind_rows), 'Helvetica-Bold'),
+            ('BACKGROUND', (1, 2 + n_ind_rows), (2, 2 + n_ind_rows), FILL_LABEL),
+            ('BACKGROUND', (9, 2 + n_ind_rows), (10, 2 + n_ind_rows), FILL_LABEL),
+            ('FONTNAME', (1, 2 + n_ind_rows), (-1, 2 + n_ind_rows), 'Helvetica-Bold'),
+            # Umbrales Mínimo/Objetivo/Excelente con su color fijo.
+            ('BACKGROUND', (6, 2), (6, 1 + n_ind_rows), FILL_MIN),
+            ('TEXTCOLOR', (6, 2), (6, 1 + n_ind_rows), FONT_MIN),
+            ('BACKGROUND', (7, 2), (7, 1 + n_ind_rows), FILL_OBJ),
+            ('TEXTCOLOR', (7, 2), (7, 1 + n_ind_rows), FONT_OBJ),
+            ('BACKGROUND', (8, 2), (8, 1 + n_ind_rows), FILL_EXC),
+            ('TEXTCOLOR', (8, 2), (8, 1 + n_ind_rows), FONT_EXC),
+        ]
+        for i, fill in enumerate(row_colors, start=2):
+            style.append(('BACKGROUND', (5, i), (5, i), fill))
+        tbl.setStyle(TableStyle(style))
+        elements.append(tbl)
+
+        total_width = sum(colWidths)
+        section_title_style = ParagraphStyle('ECVSection', parent=styles['Heading2'], alignment=TA_CENTER,
+                                              textColor=colors.white, fontSize=11, leading=13)
+
+        def _section_bar(texto, bg):
+            t = Table([[Paragraph(texto, section_title_style)]], colWidths=[total_width])
+            t.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, -1), bg),
+                ('TOPPADDING', (0, 0), (-1, -1), 6),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ]))
+            return t
+
+        # ── Ventas y Mistery (mismos datos que la hoja homónima del Excel,
+        # pero solo para esta estación) ──
+        elements.append(Spacer(1, 14))
+        elements.append(_section_bar('VENTAS Y MISTERY', colors.HexColor('#9CD044')))
+        elements.append(Spacer(1, 4))
+
+        ppto = ppto_mes.get(team_key)
+        v = ventas_sem.get(team_key)
+        pm_gas    = float((ppto.maxima or 0) + (ppto.gasolina_super or 0)) if ppto else 0.0
+        pm_diesel = float(ppto.diesel or 0) if ppto else 0.0
+        pm_total  = float(ppto.total or 0) if ppto else (pm_gas + pm_diesel)
+        ps_gas    = float(v.ps_gas or 0) if v else 0.0
+        ps_diesel = float(v.ps_diesel or 0) if v else 0.0
+        ps_total  = ps_gas + ps_diesel
+        vs_gas    = float(v.vs_gas or 0) if v else 0.0
+        vs_diesel = float(v.vs_diesel or 0) if v else 0.0
+        vs_total  = vs_gas + vs_diesel
+        dif_gas, dif_diesel, dif_total = vs_gas - ps_gas, vs_diesel - ps_diesel, vs_total - ps_total
+        calificacion = (indicadores.get('mistery') or {}).get('alcance_raw')
+
+        def _dif_colors(val):
+            if val > 0:
+                return colors.HexColor('#C6EFCE'), colors.HexColor('#006100')
+            if val < 0:
+                return colors.HexColor('#FFC7CE'), colors.HexColor('#9C0006')
+            return colors.white, colors.black
+
+        vym_data = [
+            ['Concepto', 'Gasolinas', 'Diésel', 'Total'],
+            ['Presupuesto Mensual', _fmt(pm_gas, 'money'), _fmt(pm_diesel, 'money'), _fmt(pm_total, 'money')],
+            ['Presupuesto Semanal', _fmt(ps_gas, 'money'), _fmt(ps_diesel, 'money'), _fmt(ps_total, 'money')],
+            ['Venta Semanal', _fmt(vs_gas, 'money'), _fmt(vs_diesel, 'money'), _fmt(vs_total, 'money')],
+            ['Diferencia vs Presupuesto', _fmt(dif_gas, 'money'), _fmt(dif_diesel, 'money'), _fmt(dif_total, 'money')],
+            ['Mistery Shopper (Calificación)', _fmt(calificacion, 'pct'), '', ''],
+        ]
+        vym_tbl = Table(vym_data, colWidths=[int(total_width * 0.32)] + [int(total_width * 0.227)] * 3)
+        dif_bg_gas, dif_fg_gas = _dif_colors(dif_gas)
+        dif_bg_die, dif_fg_die = _dif_colors(dif_diesel)
+        dif_bg_tot, dif_fg_tot = _dif_colors(dif_total)
+        vym_tbl.setStyle(TableStyle([
+            ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#004E99')),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTNAME', (0, 1), (0, -1), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, -1), 8),
+            ('ALIGN', (1, 0), (-1, -1), 'CENTER'),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ('SPAN', (1, 5), (3, 5)),
+            ('BACKGROUND', (1, 4), (1, 4), dif_bg_gas), ('TEXTCOLOR', (1, 4), (1, 4), dif_fg_gas),
+            ('BACKGROUND', (2, 4), (2, 4), dif_bg_die), ('TEXTCOLOR', (2, 4), (2, 4), dif_fg_die),
+            ('BACKGROUND', (3, 4), (3, 4), dif_bg_tot), ('TEXTCOLOR', (3, 4), (3, 4), dif_fg_tot),
+        ]))
+        elements.append(vym_tbl)
+
+        # ── Incidencias en cortes (misma semana que ya usa el ECV) ──
+        # Todo el bloque (título + resumen + tabla) va en un KeepTogether:
+        # si no cabe en lo que resta de la página, reportlab lo empuja
+        # completo a la siguiente en vez de cortar el título de su tabla.
+        wrap_style = ParagraphStyle('ECVWrap', parent=styles['Normal'], fontSize=7, leading=8.5)
+        inc_rows = incidencias_por_team.get(team_key, [])
+        inc_count = (indicadores.get('incidencia') or {}).get('alcance')
+
+        inc_block = [
+            _section_bar('INCIDENCIAS EN CORTES', colors.HexColor('#E64646')),
+            Spacer(1, 4),
+            Paragraph(
+                f"Total de incidencias — semana del {semana_domingo_inc.strftime('%d/%m/%Y')}: "
+                f"{int(inc_count) if inc_count is not None else 0}",
+                ParagraphStyle('ECVResumenInc', parent=styles['Normal'], fontSize=9,
+                               fontName='Helvetica-Bold', alignment=TA_CENTER)),
+            Spacer(1, 4),
+        ]
+
+        if inc_rows:
+            inc_data = [['Fecha', 'Turno', 'Tipo de incidencia', 'Sub-detalle', 'Detalle', 'Problema']]
+            for r in inc_rows:
+                inc_data.append([
+                    r.fecha.strftime('%d/%m/%Y') if r.fecha else '',
+                    r.turno or '',
+                    Paragraph(r.tipo_incidencia or '', wrap_style),
+                    Paragraph(r.sub_detalle or '', wrap_style),
+                    Paragraph(r.detalle or '', wrap_style),
+                    Paragraph(r.problema or '', wrap_style),
+                ])
+            inc_tbl = Table(inc_data, colWidths=[70, 55, 140, 120, 120, int(total_width - 505)], repeatRows=1)
+            inc_style = [
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#023874')),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, -1), 7.5),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('TOPPADDING', (0, 0), (-1, -1), 3),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+            ]
+            for i in range(1, len(inc_data)):
+                if i % 2 == 0:
+                    inc_style.append(('BACKGROUND', (0, i), (-1, i), colors.HexColor('#D9E1F2')))
+            inc_tbl.setStyle(TableStyle(inc_style))
+            inc_block.append(inc_tbl)
+        else:
+            inc_block.append(Paragraph('Sin incidencias registradas para esta semana.',
+                                        ParagraphStyle('ECVSinInc', parent=styles['Normal'], alignment=TA_CENTER)))
+
+        elements.append(Spacer(1, 14))
+        elements.append(KeepTogether(inc_block))
+
+        # ── Faltantes (snapshot del ECV + detalle en vivo del F8 abierto) ──
+        # Mismo criterio que Incidencias: título + resumen + tabla juntos en
+        # un KeepTogether para que no se corte el título de su contenido.
+        falt_monto = (indicadores.get('faltante') or {}).get('alcance')
+        falt_block = [
+            _section_bar('FALTANTES', colors.HexColor('#E64646')),
+            Spacer(1, 4),
+            Paragraph(
+                f"Faltante acumulado (snapshot ECV): {_fmt(falt_monto, 'money')}",
+                ParagraphStyle('ECVResumenFalt', parent=styles['Normal'], fontSize=9,
+                               fontName='Helvetica-Bold', alignment=TA_CENTER)),
+            Spacer(1, 4),
+        ]
+
+        if error_falt:
+            falt_block.append(Paragraph(f'No se pudo leer el detalle del F8: {error_falt}',
+                                         ParagraphStyle('ECVErr', parent=styles['Normal'], fontSize=8,
+                                                        textColor=colors.red, alignment=TA_CENTER)))
+        else:
+            falt_rows = faltantes_por_team.get(team_key, [])
+            if falt_rows:
+                falt_data = [['Fecha', 'Importe', 'Responsable', 'Motivo', 'Turno', 'Días vigentes', 'Estatus']]
+                for f in falt_rows:
+                    falt_data.append([
+                        f['fecha'].strftime('%d/%m/%Y') if f['fecha'] else '',
+                        _fmt(f['importe'], 'money'),
+                        Paragraph(f['responsable'] or '', wrap_style),
+                        Paragraph(f['motivo'] or '', wrap_style),
+                        f['turno'] or '',
+                        str(f['dias_vigentes']) if f['dias_vigentes'] is not None else '',
+                        f['estatus'] or '',
+                    ])
+                falt_tbl = Table(falt_data, colWidths=[70, 75, 120, 150, 55, 75, int(total_width - 545)], repeatRows=1)
+                falt_style = [
+                    ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
+                    ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#023874')),
+                    ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                    ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                    ('FONTSIZE', (0, 0), (-1, -1), 7.5),
+                    ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                    ('ALIGN', (1, 1), (1, -1), 'RIGHT'),
+                    ('TOPPADDING', (0, 0), (-1, -1), 3),
+                    ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+                ]
+                for i, f in enumerate(falt_rows, start=1):
+                    if f['estatus'] == 'ABIERTO':
+                        falt_style.append(('BACKGROUND', (6, i), (6, i), colors.HexColor('#FFFF00')))
+                    elif i % 2 == 0:
+                        falt_style.append(('BACKGROUND', (0, i), (-1, i), colors.HexColor('#D9E1F2')))
+                falt_tbl.setStyle(TableStyle(falt_style))
+                falt_block.append(falt_tbl)
+            else:
+                falt_block.append(Paragraph('Sin faltantes abiertos para esta estación.',
+                                             ParagraphStyle('ECVSinFalt', parent=styles['Normal'], alignment=TA_CENTER)))
+
+        elements.append(Spacer(1, 14))
+        elements.append(KeepTogether(falt_block))
+
+    if not elements:
+        elements.append(Paragraph('No hay datos de ECV disponibles para esta semana.', styles['Normal']))
+
+    doc.build(elements, onFirstPage=_draw_header, onLaterPages=_draw_header)
+    filename = f"ECV Sem {semana_num} ({week_start.isoformat()}).pdf"
+    response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    return response
+
+
+@login_required
 def exportar_layout_incentivos(request):
     """Descarga el layout plano para carga a nómina: una fila por empleado y
     concepto (ConceptoID, Monto, Observa, Referencia). Por ahora cubre
