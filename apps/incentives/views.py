@@ -2832,6 +2832,34 @@ def capturar_faltantes_f8(request):
 
 
 @login_required
+@require_POST
+def capturar_incidencias_gmail(request):
+    """
+    Acción manual: busca en Gmail el correo de incidencias/correcciones de
+    corte más reciente y guarda las semanas nuevas (las que ya existen se
+    omiten, igual que el cron). Útil cuando Walter sube el Excel antes de
+    la hora en que corre el cron (1pm los lunes).
+    """
+    from apps.incentives.gmail_incidencias_service import importar_y_guardar_incidencias
+
+    rol = _get_rol_incentivos(request.user)
+    if rol not in ('admin', 'operaciones'):
+        return JsonResponse({'ok': False, 'error': 'Sin permiso'}, status=403)
+
+    resultado = importar_y_guardar_incidencias(subido_por=request.user)
+    if resultado['error']:
+        return JsonResponse({'ok': False, 'error': resultado['error']})
+
+    semanas_nuevas = [s for s in resultado['semanas'] if not s['omitida']]
+    return JsonResponse({
+        'ok': True,
+        'semanas_nuevas': [s['semana'].isoformat() for s in semanas_nuevas],
+        'total_guardados': resultado['total_guardados'],
+        'total_sin_match': resultado['total_sin_match'],
+    })
+
+
+@login_required
 def sync_ecv_semana(request):
     """
     Calcula el score ECV (en puntos %) por estación combinando los 5 indicadores.

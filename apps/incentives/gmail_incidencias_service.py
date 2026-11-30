@@ -329,6 +329,148 @@ def parsear_excel_incidencias(xlsx_bytes: bytes) -> dict:
 # Función principal
 # ---------------------------------------------------------------------------
 
+_ACENTO_MAP = str.maketrans('áéíóúüÁÉÍÓÚÜ', 'aeiouuAEIOUU')
+
+
+def _sin_acentos(s: str) -> str:
+    return s.translate(_ACENTO_MAP).upper()
+
+
+def _resolver_team_key(estacion_raw: str) -> str | None:
+    """
+    Intenta mapear el valor de la columna Estacion al team_key del sistema.
+    El Excel usa tanto códigos numéricos (1242, 6947) como nombres en mayúsculas
+    (JARUDO, SATELITE, SANTIAGO, etc.).
+    """
+    from apps.incentives.constants import STATION_TEAMS, EXCEL_CODE_TO_TEAM_KEY
+
+    s = estacion_raw.strip()
+    s_norm = _sin_acentos(s)
+
+    if s.isdigit():
+        if s in EXCEL_CODE_TO_TEAM_KEY:
+            return EXCEL_CODE_TO_TEAM_KEY[s]
+        if s in STATION_TEAMS:
+            return s
+        return None
+
+    for key in STATION_TEAMS:
+        if _sin_acentos(key) == s_norm:
+            return key
+
+    for key, nombre in STATION_TEAMS.items():
+        if _sin_acentos(nombre) == s_norm:
+            return key
+
+    return None
+
+
+def importar_y_guardar_incidencias(
+    remitente: str = None,
+    forzar: bool = False,
+    semana_filtro: date = None,
+    desde_filtro: date = None,
+    subido_por=None,
+) -> dict:
+    """
+    Busca el correo de incidencias en Gmail, parsea el Excel y guarda cada
+    semana en IncidenciaUpload/IncidenciaRegistro.
+
+    Returns:
+        {
+          'error': str | None,
+          'msg_id': str | None,
+          'semanas': [
+            {'semana': date, 'guardados': int, 'sin_match': int, 'omitida': bool},
+            ...
+          ],
+          'total_guardados': int,
+          'total_sin_match': int,
+        }
+    """
+    from apps.incentives.models import IncidenciaUpload, IncidenciaRegistro
+
+    resultado = importar_incidencias(remitente=remitente)
+    if resultado['error']:
+        return {'error': resultado['error'], 'msg_id': resultado.get('msg_id'), 'semanas': [],
+                'total_guardados': 0, 'total_sin_match': 0}
+
+    semanas = resultado['semanas']
+    msg_id = resultado.get('msg_id', '')
+
+    if semana_filtro:
+        if semana_filtro not in semanas:
+            return {'error': f'La semana {semana_filtro} no está en el Excel', 'msg_id': msg_id,
+                    'semanas': [], 'total_guardados': 0, 'total_sin_match': 0}
+        semanas_a_importar = {semana_filtro: semanas[semana_filtro]}
+    elif desde_filtro:
+        semanas_a_importar = {f: r for f, r in semanas.items() if f >= desde_filtro}
+    else:
+        semanas_a_importar = semanas
+
+    detalle_semanas = []
+    total_guardados = 0
+    total_sin_match = 0
+
+    for fecha_semana, registros in sorted(semanas_a_importar.items()):
+        ya_existe = IncidenciaUpload.objects.filter(semana=fecha_semana).exists()
+        if ya_existe and not forzar:
+            detalle_semanas.append({'semana': fecha_semana, 'guardados': 0, 'sin_match': 0, 'omitida': True})
+            continue
+
+        if ya_existe:
+            IncidenciaUpload.objects.filter(semana=fecha_semana).delete()
+
+        upload = IncidenciaUpload.objects.create(
+            semana=fecha_semana,
+            total_registros=0,
+            gmail_msg_id=msg_id,
+            subido_por=subido_por,
+        )
+
+        guardados = 0
+        sin_match = 0
+        bulk = []
+
+        for reg in registros:
+            team_key = _resolver_team_key(reg['estacion_key'])
+            if not team_key:
+                sin_match += 1
+                team_key = reg['estacion_key']
+
+            bulk.append(IncidenciaRegistro(
+                upload=upload,
+                problema=reg['problema'],
+                fecha=reg['fecha'],
+                estacion_key=team_key,
+                turno=reg['turno'],
+                tipo_incidencia=reg['tipo_incidencia'],
+                sub_detalle=reg['sub_detalle'],
+                detalle=reg['detalle'],
+                semana=reg['semana'],
+                nombre_estacion=reg['nombre_estacion'],
+                mes=reg['mes'],
+                zona=reg['zona'],
+            ))
+            guardados += 1
+
+        IncidenciaRegistro.objects.bulk_create(bulk)
+        upload.total_registros = guardados
+        upload.save(update_fields=['total_registros'])
+
+        detalle_semanas.append({'semana': fecha_semana, 'guardados': guardados, 'sin_match': sin_match, 'omitida': False})
+        total_guardados += guardados
+        total_sin_match += sin_match
+
+    return {
+        'error': None,
+        'msg_id': msg_id,
+        'semanas': detalle_semanas,
+        'total_guardados': total_guardados,
+        'total_sin_match': total_sin_match,
+    }
+
+
 def importar_incidencias(remitente: str = None) -> dict:
     """
     Busca en Gmail el correo de incidencias más reciente y retorna los datos

@@ -1100,6 +1100,53 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   }
 
+  // Capturar incidencias en cortes desde Gmail (sin esperar al cron de la 1pm)
+  var btnCapturarIncidenciasGmail = document.getElementById('btn-capturar-incidencias-gmail');
+  if (btnCapturarIncidenciasGmail) {
+    btnCapturarIncidenciasGmail.addEventListener('click', function() {
+      if (!window.Swal) return;
+      Swal.fire({
+        title: '¿Capturar incidencias en cortes?',
+        text: 'Se buscará en Gmail el correo de incidencias más reciente y se guardarán las semanas nuevas que traiga.',
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: 'Sí, capturar',
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: '#0d6efd',
+      }).then(function(result) {
+        if (!result.isConfirmed) return;
+        btnCapturarIncidenciasGmail.disabled = true;
+        var icon = btnCapturarIncidenciasGmail.querySelector('i');
+        if (icon) icon.className = 'fas fa-spinner fa-spin';
+        fetch('/incentives/capturar-incidencias-gmail/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCsrf() },
+          body: JSON.stringify({}),
+        })
+          .then(function(r) { return r.json(); })
+          .then(function(data) {
+            if (data.ok) {
+              var texto = data.semanas_nuevas.length > 0
+                ? data.semanas_nuevas.length + ' semana(s) nueva(s), ' + data.total_guardados + ' registros.'
+                : 'No había semanas nuevas en el correo.';
+              Swal.fire({ icon: 'success', title: 'Capturado', text: texto, confirmButtonColor: '#0d6efd' });
+              syncIncidenciasSemana();
+              syncECVSemana();
+            } else {
+              Swal.fire({ icon: 'error', title: 'Error', text: data.error || 'No se pudo capturar', confirmButtonColor: '#0d6efd' });
+            }
+          })
+          .catch(function() {
+            Swal.fire({ icon: 'error', title: 'Error', text: 'Error de conexión', confirmButtonColor: '#0d6efd' });
+          })
+          .finally(function() {
+            btnCapturarIncidenciasGmail.disabled = false;
+            if (icon) icon.className = 'fas fa-envelope-open-text';
+          });
+      });
+    });
+  }
+
   // Filtro de búsqueda en la tabla de estaciones
   var searchInput = document.getElementById('incentives-search');
   if (searchInput) {
