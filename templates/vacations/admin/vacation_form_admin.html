@@ -46,6 +46,16 @@
            class="btn btn-success">
             <i class="fa-solid fa-file-csv me-1"></i> Exportar CSV
         </a>
+        <button type="button" id="btn-finalizar-todas" class="btn btn-primary" data-count="{{ authorized_count }}" {% if not authorized_count %}disabled{% endif %}>
+            <i class="fa-solid fa-check-double me-1"></i> Finalizar Todas ({{ authorized_count }})
+        </button>
+        <form id="formFinalizarTodas" method="post" action="{% url 'vacation_finalize_all' %}" class="d-none">
+          {% csrf_token %}
+          <input type="hidden" name="estado" value="{{ estado }}">
+          <input type="hidden" name="tipo" value="{{ tipo }}">
+          <input type="hidden" name="q" value="{{ q }}">
+          <input type="hidden" name="company" value="{{ company }}">
+        </form>
       {% endif %}
     </div>
   </div>
@@ -104,6 +114,7 @@
       <table id="vac-table" class="table table-sm table-hover align-middle mb-0">
         <thead class="table">
           <tr>
+            <th>No.</th>
             <th>Colaborador</th>
             <th>Tipo</th>
             <th>Fechas</th>
@@ -116,7 +127,7 @@
           {% if week_groups %}
             {% for group in week_groups %}
             <tr class="table-active">
-              <td colspan="6" class="fw-semibold text-secondary py-2 ps-2" style="font-size:0.8rem;letter-spacing:.04em;text-transform:uppercase;border-top:2px solid #dee2e6;">
+              <td colspan="7" class="fw-semibold text-secondary py-2 ps-2" style="font-size:0.8rem;letter-spacing:.04em;text-transform:uppercase;border-top:2px solid #dee2e6;">
                 <i class="fa-regular fa-calendar me-1"></i>{{ group.label }}
               </td>
             </tr>
@@ -142,6 +153,7 @@
               data-documento="{% if s.documento %}{{ s.documento.url }}{% endif %}"
               data-documento-lider="{% if s.documento_lider %}{{ s.documento_lider.url }}{% endif %}">
             
+            <td>{{ s.user.employee.employee_number|default:"-" }}</td>
             <td>{{ s.user.get_full_name|default:s.user.username }}</td>
             <td>{{ s.tipo_solicitud }}</td>
             <td>
@@ -235,7 +247,7 @@
             {% endfor %}
             {% endfor %}
           {% else %}
-          <tr><td colspan="6" class="text-center text-muted py-3">No hay solicitudes en esta categoría.</td></tr>
+          <tr><td colspan="7" class="text-center text-muted py-3">No hay solicitudes en esta categoría.</td></tr>
           {% endif %}
         </tbody>
       </table>
@@ -490,6 +502,46 @@
 {% endblock %}
 
 {% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  // Mostrar los mensajes de Django (.messages .alert) con SweetAlert2
+  if (window.Swal) {
+    document.querySelectorAll('.messages .alert').forEach(function (alert) {
+      const text = alert.textContent.trim();
+      if (!text) return;
+
+      let icon = 'info';
+      if (alert.className.includes('alert-success')) icon = 'success';
+      else if (alert.className.includes('alert-danger') || alert.className.includes('alert-error')) icon = 'error';
+      else if (alert.className.includes('alert-warning')) icon = 'warning';
+
+      Swal.fire({ text: text, icon: icon, confirmButtonText: 'Aceptar' });
+      alert.style.display = 'none';
+    });
+  }
+
+  // Confirmación con SweetAlert2 para "Finalizar Todas"
+  const btnFinalizarTodas = document.getElementById('btn-finalizar-todas');
+  if (btnFinalizarTodas && window.Swal) {
+    btnFinalizarTodas.addEventListener('click', function () {
+      const count = btnFinalizarTodas.dataset.count || 0;
+      Swal.fire({
+        title: 'Finalizar todas las solicitudes',
+        html: `Estás a punto de <strong>Finalizar</strong> las <strong>${count}</strong> solicitud(es) autorizada(s) que coinciden con los filtros actuales. Esta acción las marcará como aprobadas.`,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: 'Sí, finalizar todas',
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: '#0d6efd',
+      }).then(function (result) {
+        if (result.isConfirmed) {
+          document.getElementById('formFinalizarTodas').submit();
+        }
+      });
+    });
+  }
+});
+</script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.css">
 <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>

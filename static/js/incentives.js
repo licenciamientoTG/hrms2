@@ -632,11 +632,6 @@ function actualizarTabla(select) {
     else row.classList.add('d-none');
   });
 
-  // Actualizar bono ECV según si el empleado seleccionado es subgerente
-  if (esManager && window._ecvScoreEstaciones && typeof MANAGER_TEAM_KEY !== 'undefined') {
-    _mostrarBonoECVManager(opt.dataset.esSubgerente === '1');
-  }
-
   cargarSemanaManager(empId);
 }
 
@@ -899,36 +894,6 @@ function syncFaltantesSemana() {
     });
 }
 
-// ── Helper: actualiza fila de bono ECV en vista manager ──────────────────────
-function _mostrarBonoECVManager(esSubgerente) {
-  if (!window._ecvScoreEstaciones || typeof MANAGER_TEAM_KEY === 'undefined') return;
-  var est = window._ecvScoreEstaciones[MANAGER_TEAM_KEY];
-  if (!est) return;
-
-  var filaECVBono = document.getElementById('fila-ecv-bono');
-  var bonoDisplay = document.getElementById('ecv-bono-display');
-  var bonoMonto   = document.getElementById('ecv-bono-monto');
-  var bonoCat     = document.getElementById('ecv-bono-categoria');
-  var bonoNa      = document.getElementById('ecv-bono-na');
-  if (filaECVBono) filaECVBono.classList.remove('d-none');
-  if (bonoDisplay && bonoMonto) {
-    var monto = esSubgerente ? est.bono_subgerente : est.bono_gerente;
-    var cat   = est.categoria_bono || '';
-    if (monto && monto > 0) {
-      bonoMonto.textContent = '$' + monto.toLocaleString('es-MX', {minimumFractionDigits:2, maximumFractionDigits:2});
-      bonoCat.textContent   = cat ? 'Cat. ' + cat : '';
-      bonoDisplay.style.display = '';
-      if (bonoNa) bonoNa.style.display = 'none';
-    } else {
-      bonoDisplay.style.display = 'none';
-      if (bonoNa) {
-        bonoNa.style.display = '';
-        bonoNa.textContent = est.total_puntos < 80 ? 'Bono: $0 (puntaje < 80%)' : 'Sin categoría asignada';
-      }
-    }
-  }
-}
-
 // ── Sincronización de ECV (score total en puntos %) ──────────────────────────
 
 function _actualizarECVEmp(empId, ecvEstaciones) {
@@ -982,7 +947,6 @@ function syncECVSemana() {
       if (!data.ok) return;
       var estaciones = data.estaciones || {};
 
-      // Guardar siempre primero para que _mostrarBonoECVManager pueda leerlo
       window._ecvScoreEstaciones = estaciones;
 
       // Vista gerente: actualizar badges y total de la fila ECV
@@ -1007,12 +971,6 @@ function syncECVSemana() {
             totalCell.style.color = est.total_puntos >= 80 ? '#198754' : (est.total_puntos >= 40 ? '#fd7e14' : '#dc3545');
             totalCell.style.fontWeight = '700';
           }
-
-          // Mostrar bono calculado según el empleado actualmente seleccionado
-          var colSel = document.getElementById('selector-colaborador');
-          var selOpt = colSel ? colSel.options[colSel.selectedIndex] : null;
-          var esSubger = selOpt ? selOpt.dataset.esSubgerente === '1' : (typeof MANAGER_ES_SUBGERENTE !== 'undefined' && MANAGER_ES_SUBGERENTE);
-          _mostrarBonoECVManager(esSubger);
         }
       }
 
