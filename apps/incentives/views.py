@@ -23,7 +23,7 @@ PUESTOS_EXCLUIDOS_INCENTIVOS = (
 def _monto_proporcional_prenomina(employee_number, prenomina_lookup, monto_base, check_faltas=False):
     """Calcula el monto proporcional según días trabajados en prenómina.
 
-    Regla: floor(dias_vacaciones) + floor(dias_incapacidad) por separado = días ausentes.
+    Regla: floor(dias_vacaciones) + floor(dias_incapacidad) + floor(dias_falta) = días ausentes.
     Si el empleado no está en el lookup se devuelve el monto completo.
     Si check_faltas=True y el empleado tiene >= 1 falta, devuelve 0.
     """
@@ -33,7 +33,7 @@ def _monto_proporcional_prenomina(employee_number, prenomina_lookup, monto_base,
     dias_vac, dias_inc, dias_falta = prenomina_lookup[employee_number]
     if check_faltas and dias_falta >= 1:
         return 0
-    dias_ausentes = math.floor(dias_vac) + math.floor(dias_inc)
+    dias_ausentes = math.floor(dias_vac) + math.floor(dias_inc) + math.floor(dias_falta)
     dias_trabajados = max(0, 6 - dias_ausentes)
     return round(monto_base / 6 * dias_trabajados)
 
@@ -486,6 +486,8 @@ def incentives_dashboard_admin(request):
         for row in IncentivoRegistro.objects.filter(
             employee_id__in=emp_ids,
             fecha__range=(week_start, week_end),
+        ).filter(
+            Q(monto__isnull=True) | Q(monto__gt=0),  # excluir Venta/Mistery con monto=0 (no ganados)
         ).values('employee_id').annotate(total=Count('id'))
     }
 
@@ -641,6 +643,8 @@ def incentives_dashboard_zona(request):
         for row in IncentivoRegistro.objects.filter(
             employee_id__in=emp_ids,
             fecha__range=(week_start, week_end),
+        ).filter(
+            Q(monto__isnull=True) | Q(monto__gt=0),  # excluir Venta/Mistery con monto=0 (no ganados)
         ).values('employee_id').annotate(total=Count('id'))
     }
 
@@ -817,8 +821,8 @@ def incentives_dashboard_user(request):
             tipo='Mistery',
             fecha__range=(week_start, week_end),
         ).values('monto').first()
-        mistery_ganada = mistery_reg is not None
         mistery_monto = int(mistery_reg['monto']) if mistery_reg and mistery_reg['monto'] else 0
+        mistery_ganada = mistery_monto > 0
     except Employee.DoesNotExist:
         tiene_diesel = False
         diesel_fechas = set()
@@ -1669,6 +1673,18 @@ def toggle_incentivo(request):
                 {'ok': False, 'error': f'Máximo {cfg.diesel_max_dias} días de Diesel por semana (${diesel_max})', 'max_diesel': True},
                 status=400,
             )
+        # Máximo 2 personas por estación por día (no aplica turno nocturno, solo 2 turnos posibles)
+        if emp.team:
+            marcados_estacion = IncentivoRegistro.objects.filter(
+                tipo='Diesel',
+                fecha=fecha_date,
+                employee__team=emp.team,
+            ).exclude(employee=emp).count()
+            if marcados_estacion >= 2:
+                return JsonResponse(
+                    {'ok': False, 'error': 'Ya hay 2 personas con Diesel marcado en esta estación para esta fecha', 'max_diesel_estacion': True},
+                    status=400,
+                )
     # Límite de días por semana para Encargado
     if tipo == 'Encargado':
         dias_semana = IncentivoRegistro.objects.filter(
@@ -1730,11 +1746,23 @@ def semana_data(request):
     # Verificar si el empleado no califica para el bono de Venta por reglas de antigüedad
     venta_no_aplica = False
     ecv_venta = None
+    diesel_estacion_llena = []
     try:
         emp_obj = Employee.objects.select_related('job_position').only(
             'team', 'seniority_raw', 'job_position__title'
         ).get(pk=emp_id)
         venta_no_aplica = (_calcular_monto_venta(emp_obj.team or '', emp_obj.seniority_raw) is None)
+        # Días donde ya hay 2 personas (otras) con Diesel marcado en la estación
+        if emp_obj.team:
+            from django.db.models import Count as _CountDiesel
+            conteos_diesel = (
+                IncentivoRegistro.objects
+                .filter(tipo='Diesel', fecha__range=(semana_date, semana_end), employee__team=emp_obj.team)
+                .exclude(employee_id=emp_id)
+                .values('fecha')
+                .annotate(count=_CountDiesel('id'))
+            )
+            diesel_estacion_llena = [c['fecha'].isoformat() for c in conteos_diesel if c['count'] >= 2]
         # Para gerentes/subgerentes: devolver estado de venta desde DB (sin ir a SG12)
         titulo = (emp_obj.job_position.title if emp_obj.job_position else '').lower()
         if 'gerente de estaci' in titulo or 'subgerente de estaci' in titulo:
@@ -1767,6 +1795,7 @@ def semana_data(request):
         'comentarios': comentarios,
         'venta_no_aplica': venta_no_aplica,
         'ecv_venta': ecv_venta,
+        'diesel_estacion_llena': diesel_estacion_llena,
     })
 
 
@@ -4459,7 +4488,7 @@ def exportar_layout_incentivos(request):
     concepto (ConceptoID, Monto, Observa, Referencia). Por ahora cubre
     Diesel (610), Encargado (609), Mistery (608) y Venta (607)."""
     from datetime import date, timedelta
-    import openpyxl
+    import csv
     from django.db.models import Count, Sum, Q
     from django.http import HttpResponse
 
@@ -4544,23 +4573,11 @@ def exportar_layout_incentivos(request):
 
     filas.sort(key=lambda f: (f[0], f[2]))
 
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = 'Layout'
-
-    headers = ['ConceptoID', 'Monto', 'Observa', 'Referencia', 'Empleado']
-    for col, h in enumerate(headers, start=1):
-        ws.cell(row=1, column=col, value=h)
-
-    for row, (concepto_id, monto, numero) in enumerate(filas, start=2):
-        ws.cell(row=row, column=1, value=concepto_id)
-        ws.cell(row=row, column=2, value=monto)
-        ws.cell(row=row, column=3, value='')
-        ws.cell(row=row, column=4, value='')
-        ws.cell(row=row, column=5, value=numero)
-
-    filename = f"Layout Incentivos ({week_start.isoformat()}).xlsx"
-    response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    filename = f"Layout Incentivos ({week_start.isoformat()}).csv"
+    response = HttpResponse(content_type='text/csv')
     response['Content-Disposition'] = f'attachment; filename="{filename}"'
-    wb.save(response)
+    writer = csv.writer(response)
+    writer.writerow(['ConceptoID', 'Monto', 'Observa', 'Referencia', 'Empleado'])
+    for concepto_id, monto, numero in filas:
+        writer.writerow([concepto_id, monto, '', '', numero])
     return response
