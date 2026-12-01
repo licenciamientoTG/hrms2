@@ -3011,6 +3011,7 @@ def _calcular_ecv_semana(week_start):
     """Calcula el score ECV (en puntos %) por estación combinando los 5 indicadores.
     Compartido por sync_ecv_semana (JSON para el dashboard) y exportar_ecv_excel
     (descarga .xlsx con el resumen por estación)."""
+    import math
     from datetime import timedelta
     from django.db import connections
     from apps.incentives.constants import DIESEL_TEAM_KEYS, SG12_COD_TO_TEAM_KEY, CATEGORIA_BONO_ESTACION
@@ -3152,8 +3153,8 @@ def _calcular_ecv_semana(week_start):
         else:
             monto_g = monto_sg = 0
         if total_puntos >= 80:
-            bono_gerente    = round(monto_g  * 7 / 30.4 * total_puntos / 100, 2)
-            bono_subgerente = round(monto_sg * 7 / 30.4 * total_puntos / 100, 2)
+            bono_gerente    = math.floor(monto_g  * 7 / 30.4 * total_puntos / 100)
+            bono_subgerente = math.floor(monto_sg * 7 / 30.4 * total_puntos / 100)
 
         resultado[team_key] = {
             'categoria': cat,
@@ -4486,8 +4487,10 @@ def exportar_ecv_pdf(request):
 def exportar_layout_incentivos(request):
     """Descarga el layout plano para carga a nómina: una fila por empleado y
     concepto (ConceptoID, Monto, Observa, Referencia). Por ahora cubre
-    Diesel (610), Encargado (609), Mistery (608) y Venta (607)."""
+    Diesel (610), Encargado (609), Mistery (608), Venta (607) y ECV
+    Gerentes (33)."""
     from datetime import date, timedelta
+    from collections import defaultdict
     import csv
     from django.db.models import Count, Sum, Q
     from django.http import HttpResponse
@@ -4502,6 +4505,7 @@ def exportar_layout_incentivos(request):
         'Mistery':   608,
         'Venta':     607,
     }
+    CONCEPTO_ECV_GERENTES = 33
 
     semana_str = request.GET.get('semana')
     today = date.today()
@@ -4540,7 +4544,8 @@ def exportar_layout_incentivos(request):
             .filter(team__in=team_keys)
             .exclude(job_position__title__in=PUESTOS_EXCLUIDOS_INCENTIVOS)
             .filter(Q(is_active=True) | Q(id__in=inactivos_con_registro))
-            .only('id', 'team', 'curp', 'company', 'seniority_raw', 'is_active', 'employee_number')
+            .select_related('job_position')
+            .only('id', 'team', 'curp', 'company', 'seniority_raw', 'is_active', 'employee_number', 'job_position__title')
         )),
         week_end,
         inactivos_con_registro,
@@ -4570,6 +4575,41 @@ def exportar_layout_incentivos(request):
         if monto <= 0:
             continue
         filas.append((CONCEPTOS[r['tipo']], monto, numero))
+
+    # Bono ECV de gerentes/subgerentes: no se guarda como IncentivoRegistro
+    # (se calcula al vuelo para el panel/Excel ECV), así que aquí se saca
+    # directo de _calcular_ecv_semana por estación. Cada gerente y cada
+    # subgerente activo recibe el monto completo de su bono respectivo
+    # (si hay 2 subgerentes, cada uno recibe el bono_subgerente completo).
+    gerentes_por_team = defaultdict(list)
+    subgerentes_por_team = defaultdict(list)
+    for emp in employees:
+        titulo = (emp.job_position.title if emp.job_position else '').lower()
+        tk = (emp.team or '').strip()
+        if not tk:
+            continue
+        if 'gerente de estaci' in titulo and 'subgerente' not in titulo:
+            gerentes_por_team[tk].append(emp.id)
+        elif 'subgerente de estaci' in titulo:
+            subgerentes_por_team[tk].append(emp.id)
+
+    ecv_resultado = _calcular_ecv_semana(week_start)
+    for team_key in team_keys:
+        est = ecv_resultado.get(team_key)
+        if not est:
+            continue
+        bono_gerente = est.get('bono_gerente') or 0
+        bono_subgerente = est.get('bono_subgerente') or 0
+        if bono_gerente > 0:
+            for emp_id in gerentes_por_team.get(team_key, []):
+                numero = emp_numero.get(emp_id)
+                if numero:
+                    filas.append((CONCEPTO_ECV_GERENTES, int(bono_gerente), numero))
+        if bono_subgerente > 0:
+            for emp_id in subgerentes_por_team.get(team_key, []):
+                numero = emp_numero.get(emp_id)
+                if numero:
+                    filas.append((CONCEPTO_ECV_GERENTES, int(bono_subgerente), numero))
 
     filas.sort(key=lambda f: (f[0], f[2]))
 
