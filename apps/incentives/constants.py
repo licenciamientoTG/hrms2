@@ -38,6 +38,7 @@ CATEGORIA_BONO_ESTACION = {
     '2172': 'C',   # Parral
     '1376': 'C',   # Delicias
     'Villahumada': 'C',  # Villa Ahumada
+    '6410': 'A',   # Misiones
     # Zona 2
     '1149': 'C',   # Lerdo
     '2526': 'B',   # López Mateos
@@ -54,7 +55,6 @@ CATEGORIA_BONO_ESTACION = {
     'Clara': 'C',
     '1163': 'B',   # Tecnológico
     'Satelite': 'A',
-    '6410': 'A',   # Misiones
     'Ejercito': 'B',
     'Solis': 'B',
     'Santiago': 'B',

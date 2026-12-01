@@ -23,7 +23,7 @@ PUESTOS_EXCLUIDOS_INCENTIVOS = (
 def _monto_proporcional_prenomina(employee_number, prenomina_lookup, monto_base, check_faltas=False):
     """Calcula el monto proporcional según días trabajados en prenómina.
 
-    Regla: floor(dias_vacaciones) + floor(dias_incapacidad) por separado = días ausentes.
+    Regla: floor(dias_vacaciones) + floor(dias_incapacidad) + floor(dias_falta) = días ausentes.
     Si el empleado no está en el lookup se devuelve el monto completo.
     Si check_faltas=True y el empleado tiene >= 1 falta, devuelve 0.
     """
@@ -33,7 +33,7 @@ def _monto_proporcional_prenomina(employee_number, prenomina_lookup, monto_base,
     dias_vac, dias_inc, dias_falta = prenomina_lookup[employee_number]
     if check_faltas and dias_falta >= 1:
         return 0
-    dias_ausentes = math.floor(dias_vac) + math.floor(dias_inc)
+    dias_ausentes = math.floor(dias_vac) + math.floor(dias_inc) + math.floor(dias_falta)
     dias_trabajados = max(0, 6 - dias_ausentes)
     return round(monto_base / 6 * dias_trabajados)
 
@@ -486,6 +486,8 @@ def incentives_dashboard_admin(request):
         for row in IncentivoRegistro.objects.filter(
             employee_id__in=emp_ids,
             fecha__range=(week_start, week_end),
+        ).filter(
+            Q(monto__isnull=True) | Q(monto__gt=0),  # excluir Venta/Mistery con monto=0 (no ganados)
         ).values('employee_id').annotate(total=Count('id'))
     }
 
@@ -641,6 +643,8 @@ def incentives_dashboard_zona(request):
         for row in IncentivoRegistro.objects.filter(
             employee_id__in=emp_ids,
             fecha__range=(week_start, week_end),
+        ).filter(
+            Q(monto__isnull=True) | Q(monto__gt=0),  # excluir Venta/Mistery con monto=0 (no ganados)
         ).values('employee_id').annotate(total=Count('id'))
     }
 
@@ -817,8 +821,8 @@ def incentives_dashboard_user(request):
             tipo='Mistery',
             fecha__range=(week_start, week_end),
         ).values('monto').first()
-        mistery_ganada = mistery_reg is not None
         mistery_monto = int(mistery_reg['monto']) if mistery_reg and mistery_reg['monto'] else 0
+        mistery_ganada = mistery_monto > 0
     except Employee.DoesNotExist:
         tiene_diesel = False
         diesel_fechas = set()
@@ -1083,6 +1087,71 @@ def ventas_sg12_json(request):
         'sheets_error': sheets_error,
     })
 
+def _normalizar_encabezado(s):
+    s = str(s or '').strip().lower()
+    s = (s.replace('ó', 'o').replace('é', 'e').replace('á', 'a')
+           .replace('ú', 'u').replace('í', 'i'))
+    return s.replace('.', '').strip()
+
+
+def _parsear_prenomina_formato_incidencias(filas, col_map, to_num):
+    """Agrega un reporte de 'incidencias capturadas' (una fila por empleado-día)
+    al mismo formato por-empleado que usa el resto de prenómina.
+
+    Algunas razones sociales (p.ej. SMA Picachos/Ventanas) no mandan el CSV
+    semanal con columnas acumuladas por empleado, sino un detalle diario con
+    columnas Número/Nombre/Fecha/Incidencia/H. Extras/Retardo/Falta.
+    """
+    idx_numero = col_map.get('numero')
+    idx_nombre = col_map.get('nombre')
+    idx_incidencia = col_map.get('incidencia')
+    idx_falta = col_map.get('falta')
+
+    def get(fila, idx):
+        return fila[idx] if idx is not None and idx < len(fila) else ''
+
+    agregado = {}
+    for fila in filas:
+        numero = str(get(fila, idx_numero)).strip()
+        if not numero.isdigit():
+            continue  # fila de totales, pie de página, etc.
+        if numero not in agregado:
+            agregado[numero] = {
+                'numero': numero,
+                'nombre': str(get(fila, idx_nombre)).strip(),
+                'dias_falta': 0.0,
+                'dias_vacaciones': 0.0,
+                'dias_incapacidad': 0.0,
+            }
+        incidencia = _normalizar_encabezado(get(fila, idx_incidencia))
+        if incidencia == 'vacaciones':
+            agregado[numero]['dias_vacaciones'] += 1
+        elif 'incapacidad' in incidencia:
+            agregado[numero]['dias_incapacidad'] += 1
+        agregado[numero]['dias_falta'] += to_num(get(fila, idx_falta))
+
+    return [
+        {
+            'numero':              reg['numero'],
+            'nombre':              reg['nombre'],
+            'horas_ordinarias':    0.0,
+            'horas_dobles':        0.0,
+            'horas_triples':       0.0,
+            'dias_falta':          reg['dias_falta'],
+            'dias_permiso_sg':     0.0,
+            'dias_vacaciones':     reg['dias_vacaciones'],
+            'dias_incapacidad':    reg['dias_incapacidad'],
+            'horas_festivo':       0.0,
+            'horas_descanso_trab': 0.0,
+            'equipo':              '',
+            'puesto':              '',
+            'estatus':             '',
+            'neto':                0.0,
+        }
+        for reg in agregado.values()
+    ]
+
+
 @login_required
 @require_POST
 def parsear_prenomina(request):
@@ -1114,34 +1183,52 @@ def parsear_prenomina(request):
                 continue
         else:
             return JsonResponse({'ok': False, 'error': 'No se pudo detectar el encoding del archivo'}, status=400)
-        reader = csv.reader(io.StringIO(contenido))
-        next(reader, None)  # saltar encabezado
 
-        filas = []
-        for row in reader:
-            if not any(row):
-                continue
-            numero = str(row[0]).strip() if len(row) > 0 else ''
-            nombre = str(row[1]).strip() if len(row) > 1 else ''
-            if not numero and not nombre:
-                continue
-            filas.append({
-                'numero':              numero,
-                'nombre':              nombre,
-                'horas_ordinarias':    to_num(row[2]  if len(row) > 2  else ''),
-                'horas_dobles':        to_num(row[3]  if len(row) > 3  else ''),
-                'horas_triples':       to_num(row[4]  if len(row) > 4  else ''),
-                'dias_falta':          to_num(row[5]  if len(row) > 5  else ''),
-                'dias_permiso_sg':     to_num(row[6]  if len(row) > 6  else ''),
-                'dias_vacaciones':     to_num(row[7]  if len(row) > 7  else ''),
-                'dias_incapacidad':    to_num(row[8]  if len(row) > 8  else ''),
-                'horas_festivo':       to_num(row[9]  if len(row) > 9  else ''),
-                'horas_descanso_trab': to_num(row[10] if len(row) > 10 else ''),
-                'equipo':              str(row[11]).strip() if len(row) > 11 else '',
-                'puesto':              str(row[12]).strip() if len(row) > 12 else '',
-                'estatus':             str(row[13]).strip() if len(row) > 13 else '',
-                'neto':                to_num(row[14] if len(row) > 14 else ''),
-            })
+
+        delimitador = '\t' if '\t' in contenido[:4096] else ','
+        filas_raw = list(csv.reader(io.StringIO(contenido), delimiter=delimitador))
+
+        # Algunas razones sociales mandan un reporte de "incidencias capturadas"
+        # (una fila por empleado-día) en vez del formato acumulado por empleado.
+        # Se detecta buscando la fila de encabezado entre las primeras filas
+        # (las anteriores son metadata: razón social, semana, rango de fechas).
+        header_idx = None
+        col_map = {}
+        for i, fila in enumerate(filas_raw[:15]):
+            celdas = [_normalizar_encabezado(c) for c in fila]
+            if 'numero' in celdas and 'nombre' in celdas and 'incidencia' in celdas:
+                header_idx = i
+                col_map = {nombre: j for j, nombre in enumerate(celdas) if nombre}
+                break
+
+        if header_idx is not None:
+            filas = _parsear_prenomina_formato_incidencias(filas_raw[header_idx + 1:], col_map, to_num)
+        else:
+            filas = []
+            for row in filas_raw[1:]:  # saltar encabezado
+                if not any(row):
+                    continue
+                numero = str(row[0]).strip() if len(row) > 0 else ''
+                nombre = str(row[1]).strip() if len(row) > 1 else ''
+                if not numero and not nombre:
+                    continue
+                filas.append({
+                    'numero':              numero,
+                    'nombre':              nombre,
+                    'horas_ordinarias':    to_num(row[2]  if len(row) > 2  else ''),
+                    'horas_dobles':        to_num(row[3]  if len(row) > 3  else ''),
+                    'horas_triples':       to_num(row[4]  if len(row) > 4  else ''),
+                    'dias_falta':          to_num(row[5]  if len(row) > 5  else ''),
+                    'dias_permiso_sg':     to_num(row[6]  if len(row) > 6  else ''),
+                    'dias_vacaciones':     to_num(row[7]  if len(row) > 7  else ''),
+                    'dias_incapacidad':    to_num(row[8]  if len(row) > 8  else ''),
+                    'horas_festivo':       to_num(row[9]  if len(row) > 9  else ''),
+                    'horas_descanso_trab': to_num(row[10] if len(row) > 10 else ''),
+                    'equipo':              str(row[11]).strip() if len(row) > 11 else '',
+                    'puesto':              str(row[12]).strip() if len(row) > 12 else '',
+                    'estatus':             str(row[13]).strip() if len(row) > 13 else '',
+                    'neto':                to_num(row[14] if len(row) > 14 else ''),
+                })
 
         return JsonResponse({'ok': True, 'total': len(filas), 'muestra': filas[:5], 'filas': filas})
     except Exception as e:
@@ -1586,6 +1673,18 @@ def toggle_incentivo(request):
                 {'ok': False, 'error': f'Máximo {cfg.diesel_max_dias} días de Diesel por semana (${diesel_max})', 'max_diesel': True},
                 status=400,
             )
+        # Máximo 2 personas por estación por día (no aplica turno nocturno, solo 2 turnos posibles)
+        if emp.team:
+            marcados_estacion = IncentivoRegistro.objects.filter(
+                tipo='Diesel',
+                fecha=fecha_date,
+                employee__team=emp.team,
+            ).exclude(employee=emp).count()
+            if marcados_estacion >= 2:
+                return JsonResponse(
+                    {'ok': False, 'error': 'Ya hay 2 personas con Diesel marcado en esta estación para esta fecha', 'max_diesel_estacion': True},
+                    status=400,
+                )
     # Límite de días por semana para Encargado
     if tipo == 'Encargado':
         dias_semana = IncentivoRegistro.objects.filter(
@@ -1647,11 +1746,23 @@ def semana_data(request):
     # Verificar si el empleado no califica para el bono de Venta por reglas de antigüedad
     venta_no_aplica = False
     ecv_venta = None
+    diesel_estacion_llena = []
     try:
         emp_obj = Employee.objects.select_related('job_position').only(
             'team', 'seniority_raw', 'job_position__title'
         ).get(pk=emp_id)
         venta_no_aplica = (_calcular_monto_venta(emp_obj.team or '', emp_obj.seniority_raw) is None)
+        # Días donde ya hay 2 personas (otras) con Diesel marcado en la estación
+        if emp_obj.team:
+            from django.db.models import Count as _CountDiesel
+            conteos_diesel = (
+                IncentivoRegistro.objects
+                .filter(tipo='Diesel', fecha__range=(semana_date, semana_end), employee__team=emp_obj.team)
+                .exclude(employee_id=emp_id)
+                .values('fecha')
+                .annotate(count=_CountDiesel('id'))
+            )
+            diesel_estacion_llena = [c['fecha'].isoformat() for c in conteos_diesel if c['count'] >= 2]
         # Para gerentes/subgerentes: devolver estado de venta desde DB (sin ir a SG12)
         titulo = (emp_obj.job_position.title if emp_obj.job_position else '').lower()
         if 'gerente de estaci' in titulo or 'subgerente de estaci' in titulo:
@@ -1684,6 +1795,7 @@ def semana_data(request):
         'comentarios': comentarios,
         'venta_no_aplica': venta_no_aplica,
         'ecv_venta': ecv_venta,
+        'diesel_estacion_llena': diesel_estacion_llena,
     })
 
 
@@ -3848,6 +3960,11 @@ def exportar_ecv_excel(request):
         _border_outline(ws, 9, 4, 9, 8)
         _border_outline(ws, 10, 4, 10, 5)
         _border_outline(ws, 10, 6, 10, 8)
+        # Mínimo/Objetivo/Excelente (J-L): cuadrícula en encabezado y sub-encabezado.
+        _border_range(ws, 9, 10, 10, 12)
+        # Evaluación Final: O9:P9 (combinada) un solo cuadro; O10/P10 cada una con su borde.
+        _border_outline(ws, 9, 15, 9, 16)
+        _border_range(ws, 10, 15, 10, 16)
 
         # Centrado horizontal (además del vertical ya aplicado) en las celdas
         # de datos — mismos rangos dinámicos que los bordes.
@@ -4371,7 +4488,7 @@ def exportar_layout_incentivos(request):
     concepto (ConceptoID, Monto, Observa, Referencia). Por ahora cubre
     Diesel (610), Encargado (609), Mistery (608) y Venta (607)."""
     from datetime import date, timedelta
-    import openpyxl
+    import csv
     from django.db.models import Count, Sum, Q
     from django.http import HttpResponse
 
@@ -4456,23 +4573,11 @@ def exportar_layout_incentivos(request):
 
     filas.sort(key=lambda f: (f[0], f[2]))
 
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = 'Layout'
-
-    headers = ['ConceptoID', 'Monto', 'Observa', 'Referencia', 'Empleado']
-    for col, h in enumerate(headers, start=1):
-        ws.cell(row=1, column=col, value=h)
-
-    for row, (concepto_id, monto, numero) in enumerate(filas, start=2):
-        ws.cell(row=row, column=1, value=concepto_id)
-        ws.cell(row=row, column=2, value=monto)
-        ws.cell(row=row, column=3, value='')
-        ws.cell(row=row, column=4, value='')
-        ws.cell(row=row, column=5, value=numero)
-
-    filename = f"Layout Incentivos ({week_start.isoformat()}).xlsx"
-    response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    filename = f"Layout Incentivos ({week_start.isoformat()}).csv"
+    response = HttpResponse(content_type='text/csv')
     response['Content-Disposition'] = f'attachment; filename="{filename}"'
-    wb.save(response)
+    writer = csv.writer(response)
+    writer.writerow(['ConceptoID', 'Monto', 'Observa', 'Referencia', 'Empleado'])
+    for concepto_id, monto, numero in filas:
+        writer.writerow([concepto_id, monto, '', '', numero])
     return response

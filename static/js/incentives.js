@@ -141,6 +141,7 @@ function buildEmpTable(empId) {
               + ' data-emp="' + empId + '" data-tipo="' + tipo + '" data-fecha="' + dia.fecha + '">';
         html += '<input type="checkbox" class="incentivo-check form-check-input"'
               + ' data-emp="' + empId + '" data-tipo="' + tipo + '" data-fecha="' + dia.fecha + '"'
+              + ' data-base-disabled="' + (PERIODO_CERRADO || window.SIN_PERMISO_SUBGERENTE || window.ES_SOLO_LECTURA ? '1' : '0') + '"'
               + (PERIODO_CERRADO || window.SIN_PERMISO_SUBGERENTE || window.ES_SOLO_LECTURA ? ' disabled' : '')
               + ' onclick="event.stopPropagation()">';
         html += '</td>';
@@ -267,8 +268,8 @@ function cargarSemana(empId) {
           return;
         }
         if (reg.tipo === 'Mistery') {
-          tieneMistery = true;
           misteryMonto = reg.monto;
+          tieneMistery = !!(reg.monto && parseInt(reg.monto) > 0);
           return;
         }
         var cb = document.querySelector(
@@ -301,8 +302,41 @@ function cargarSemana(empId) {
           if (ta) ta.value = data.comentarios[tipo] || '';
         });
       }
+      (data.diesel_estacion_llena || []).forEach(function(fecha) {
+        var cbD = document.querySelector(
+          '.incentivo-check[data-emp="' + empId + '"][data-tipo="Diesel"][data-fecha="' + fecha + '"]'
+        );
+        if (cbD && !cbD.checked) {
+          cbD.disabled = true;
+          cbD.title = 'Ya hay 2 personas con Diesel marcado en esta estación para esta fecha';
+        }
+      });
       TIPOS.forEach(function(tipo) { actualizarTotalTipo(empId, tipo); });
     });
+}
+
+// ── Sincroniza el estado disabled de Diesel entre empleados de la misma estación ──
+
+function _sincronizarDieselEstacion(cb) {
+  var fecha = cb.dataset.fecha;
+  var teamContainer = cb.closest('.incentives-detail-row');
+  if (!teamContainer) return;
+  var checks = teamContainer.querySelectorAll(
+    '.incentivo-check[data-tipo="Diesel"][data-fecha="' + fecha + '"]'
+  );
+  var marcados = 0;
+  checks.forEach(function(c) { if (c.checked) marcados++; });
+  var llena = marcados >= 2;
+  checks.forEach(function(c) {
+    if (c.checked) return;
+    if (llena) {
+      c.disabled = true;
+      c.title = 'Ya hay 2 personas con Diesel marcado en esta estación para esta fecha';
+    } else if (c.dataset.baseDisabled !== '1') {
+      c.disabled = false;
+      c.title = '';
+    }
+  });
 }
 
 // ── Toggle checkbox ──────────────────────────────────────────────────────────
@@ -320,6 +354,7 @@ function _doToggleFetch(cb, empId, tipo, forzar) {
     if (!data.ok) {
       cbRef.checked = !cbRef.checked;
       if (data.max_diesel) Swal.fire({ icon: 'warning', title: 'Límite alcanzado', text: 'Máximo ' + _CFG_DIESEL_MAX() + ' días de Diesel por semana (tope $' + _topeDiesel() + ')', confirmButtonColor: '#0d6efd' });
+      else if (data.max_diesel_estacion) { /* bloqueo silencioso: ya hay 2 marcados en la estación */ }
       else if (data.max_encargado) Swal.fire({ icon: 'warning', title: 'Límite alcanzado', text: 'Máximo ' + _CFG_ENC_MAX() + ' días de Encargado por semana (tope $' + _topeEncargado() + ')', confirmButtonColor: '#0d6efd' });
       else if (data.duplicado_estacion) {
         Swal.fire({
@@ -339,6 +374,7 @@ function _doToggleFetch(cb, empId, tipo, forzar) {
       actualizarBadge(empId);
       actualizarTotalTipo(empId, tipo);
       actualizarResumenGlobal(empId, tipo, checkedState);
+      if (tipo === 'Diesel') _sincronizarDieselEstacion(cbRef);
     }
   })
   .catch(function() { cbRef.checked = !cbRef.checked; });
@@ -533,6 +569,10 @@ function cargarSemanaManager(empId) {
     .then(function(data) {
       if (!data.ok) return;
       document.querySelectorAll('.incentivo-check').forEach(function(cb) { cb.checked = false; });
+      document.querySelectorAll('.incentivo-check[data-tipo="Diesel"]').forEach(function(cb) {
+        cb.disabled = !!(window.PERIODO_CERRADO || window.SIN_PERMISO_SUBGERENTE);
+        cb.title = '';
+      });
       document.querySelectorAll('.comentario-semana').forEach(function(ta) { ta.value = ''; });
       window.VENTA_MONTO_MANAGER = 0;
       window.MISTERY_MONTO_MANAGER = 0;
@@ -545,14 +585,23 @@ function cargarSemanaManager(empId) {
           return;
         }
         if (reg.tipo === 'Mistery') {
-          tieneMisteryManager = true;
           window.MISTERY_MONTO_MANAGER = reg.monto || 0;
+          tieneMisteryManager = !!(reg.monto && parseInt(reg.monto) > 0);
           return;
         }
         var cb = document.querySelector(
           '.incentivo-check[data-tipo="' + reg.tipo + '"][data-fecha="' + reg.fecha + '"]'
         );
         if (cb) cb.checked = true;
+      });
+      (data.diesel_estacion_llena || []).forEach(function(fecha) {
+        var cbD = document.querySelector(
+          '.incentivo-check[data-tipo="Diesel"][data-fecha="' + fecha + '"]'
+        );
+        if (cbD && !cbD.checked) {
+          cbD.disabled = true;
+          cbD.title = 'Ya hay 2 personas con Diesel marcado en esta estación para esta fecha';
+        }
       });
       var ventaCell = document.getElementById('venta-status-cell');
       var ventaTotalCell = document.getElementById('venta-total-manager');
@@ -789,7 +838,8 @@ function syncMisterySemana() {
           .then(function(sd) {
             if (!sd.ok) return;
             var misteryReg = sd.registros.find(function(r) { return r.tipo === 'Mistery'; });
-            actualizarBadgeMistery(empId, !!misteryReg, misteryReg ? misteryReg.monto : null);
+            var misteryGanado = !!(misteryReg && misteryReg.monto && parseInt(misteryReg.monto) > 0);
+            actualizarBadgeMistery(empId, misteryGanado, misteryReg ? misteryReg.monto : null);
           });
       });
 
@@ -810,7 +860,8 @@ function syncMisterySemana() {
           .then(function(sd) {
             if (!sd.ok) return;
             var misteryReg = sd.registros.find(function(r) { return r.tipo === 'Mistery'; });
-            actualizarBadgeMisteryManager(!!misteryReg, misteryReg ? misteryReg.monto : null);
+            var misteryGanado = !!(misteryReg && misteryReg.monto && parseInt(misteryReg.monto) > 0);
+            actualizarBadgeMisteryManager(misteryGanado, misteryReg ? misteryReg.monto : null);
           });
       }
     });
@@ -1292,7 +1343,8 @@ document.addEventListener('DOMContentLoaded', function () {
               .then(function(sd) {
                 if (!sd.ok) return;
                 var misteryReg = sd.registros.find(function(r) { return r.tipo === 'Mistery'; });
-                actualizarBadgeMistery(eId, !!misteryReg, misteryReg ? misteryReg.monto : null);
+                var misteryGanado = !!(misteryReg && misteryReg.monto && parseInt(misteryReg.monto) > 0);
+                actualizarBadgeMistery(eId, misteryGanado, misteryReg ? misteryReg.monto : null);
               });
           });
         })
@@ -1356,6 +1408,7 @@ document.addEventListener('DOMContentLoaded', function () {
             if (!data.ok) {
               cbRef.checked = !cbRef.checked;
               if (data.max_diesel) Swal.fire({ icon: 'warning', title: 'Límite alcanzado', text: 'Máximo ' + _CFG_DIESEL_MAX() + ' días de Diesel por semana (tope $' + _topeDiesel() + ')', confirmButtonColor: '#0d6efd' });
+              else if (data.max_diesel_estacion) { /* bloqueo silencioso: ya hay 2 marcados en la estación */ }
               else if (data.max_encargado) Swal.fire({ icon: 'warning', title: 'Límite alcanzado', text: 'Máximo ' + _CFG_ENC_MAX() + ' días de Encargado por semana (tope $' + _topeEncargado() + ')', confirmButtonColor: '#0d6efd' });
               else if (data.duplicado_estacion) {
                 Swal.fire({
