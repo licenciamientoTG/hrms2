@@ -1083,6 +1083,71 @@ def ventas_sg12_json(request):
         'sheets_error': sheets_error,
     })
 
+def _normalizar_encabezado(s):
+    s = str(s or '').strip().lower()
+    s = (s.replace('ó', 'o').replace('é', 'e').replace('á', 'a')
+           .replace('ú', 'u').replace('í', 'i'))
+    return s.replace('.', '').strip()
+
+
+def _parsear_prenomina_formato_incidencias(filas, col_map, to_num):
+    """Agrega un reporte de 'incidencias capturadas' (una fila por empleado-día)
+    al mismo formato por-empleado que usa el resto de prenómina.
+
+    Algunas razones sociales (p.ej. SMA Picachos/Ventanas) no mandan el CSV
+    semanal con columnas acumuladas por empleado, sino un detalle diario con
+    columnas Número/Nombre/Fecha/Incidencia/H. Extras/Retardo/Falta.
+    """
+    idx_numero = col_map.get('numero')
+    idx_nombre = col_map.get('nombre')
+    idx_incidencia = col_map.get('incidencia')
+    idx_falta = col_map.get('falta')
+
+    def get(fila, idx):
+        return fila[idx] if idx is not None and idx < len(fila) else ''
+
+    agregado = {}
+    for fila in filas:
+        numero = str(get(fila, idx_numero)).strip()
+        if not numero.isdigit():
+            continue  # fila de totales, pie de página, etc.
+        if numero not in agregado:
+            agregado[numero] = {
+                'numero': numero,
+                'nombre': str(get(fila, idx_nombre)).strip(),
+                'dias_falta': 0.0,
+                'dias_vacaciones': 0.0,
+                'dias_incapacidad': 0.0,
+            }
+        incidencia = _normalizar_encabezado(get(fila, idx_incidencia))
+        if incidencia == 'vacaciones':
+            agregado[numero]['dias_vacaciones'] += 1
+        elif 'incapacidad' in incidencia:
+            agregado[numero]['dias_incapacidad'] += 1
+        agregado[numero]['dias_falta'] += to_num(get(fila, idx_falta))
+
+    return [
+        {
+            'numero':              reg['numero'],
+            'nombre':              reg['nombre'],
+            'horas_ordinarias':    0.0,
+            'horas_dobles':        0.0,
+            'horas_triples':       0.0,
+            'dias_falta':          reg['dias_falta'],
+            'dias_permiso_sg':     0.0,
+            'dias_vacaciones':     reg['dias_vacaciones'],
+            'dias_incapacidad':    reg['dias_incapacidad'],
+            'horas_festivo':       0.0,
+            'horas_descanso_trab': 0.0,
+            'equipo':              '',
+            'puesto':              '',
+            'estatus':             '',
+            'neto':                0.0,
+        }
+        for reg in agregado.values()
+    ]
+
+
 @login_required
 @require_POST
 def parsear_prenomina(request):
@@ -1114,34 +1179,52 @@ def parsear_prenomina(request):
                 continue
         else:
             return JsonResponse({'ok': False, 'error': 'No se pudo detectar el encoding del archivo'}, status=400)
-        reader = csv.reader(io.StringIO(contenido))
-        next(reader, None)  # saltar encabezado
 
-        filas = []
-        for row in reader:
-            if not any(row):
-                continue
-            numero = str(row[0]).strip() if len(row) > 0 else ''
-            nombre = str(row[1]).strip() if len(row) > 1 else ''
-            if not numero and not nombre:
-                continue
-            filas.append({
-                'numero':              numero,
-                'nombre':              nombre,
-                'horas_ordinarias':    to_num(row[2]  if len(row) > 2  else ''),
-                'horas_dobles':        to_num(row[3]  if len(row) > 3  else ''),
-                'horas_triples':       to_num(row[4]  if len(row) > 4  else ''),
-                'dias_falta':          to_num(row[5]  if len(row) > 5  else ''),
-                'dias_permiso_sg':     to_num(row[6]  if len(row) > 6  else ''),
-                'dias_vacaciones':     to_num(row[7]  if len(row) > 7  else ''),
-                'dias_incapacidad':    to_num(row[8]  if len(row) > 8  else ''),
-                'horas_festivo':       to_num(row[9]  if len(row) > 9  else ''),
-                'horas_descanso_trab': to_num(row[10] if len(row) > 10 else ''),
-                'equipo':              str(row[11]).strip() if len(row) > 11 else '',
-                'puesto':              str(row[12]).strip() if len(row) > 12 else '',
-                'estatus':             str(row[13]).strip() if len(row) > 13 else '',
-                'neto':                to_num(row[14] if len(row) > 14 else ''),
-            })
+
+        delimitador = '\t' if '\t' in contenido[:4096] else ','
+        filas_raw = list(csv.reader(io.StringIO(contenido), delimiter=delimitador))
+
+        # Algunas razones sociales mandan un reporte de "incidencias capturadas"
+        # (una fila por empleado-día) en vez del formato acumulado por empleado.
+        # Se detecta buscando la fila de encabezado entre las primeras filas
+        # (las anteriores son metadata: razón social, semana, rango de fechas).
+        header_idx = None
+        col_map = {}
+        for i, fila in enumerate(filas_raw[:15]):
+            celdas = [_normalizar_encabezado(c) for c in fila]
+            if 'numero' in celdas and 'nombre' in celdas and 'incidencia' in celdas:
+                header_idx = i
+                col_map = {nombre: j for j, nombre in enumerate(celdas) if nombre}
+                break
+
+        if header_idx is not None:
+            filas = _parsear_prenomina_formato_incidencias(filas_raw[header_idx + 1:], col_map, to_num)
+        else:
+            filas = []
+            for row in filas_raw[1:]:  # saltar encabezado
+                if not any(row):
+                    continue
+                numero = str(row[0]).strip() if len(row) > 0 else ''
+                nombre = str(row[1]).strip() if len(row) > 1 else ''
+                if not numero and not nombre:
+                    continue
+                filas.append({
+                    'numero':              numero,
+                    'nombre':              nombre,
+                    'horas_ordinarias':    to_num(row[2]  if len(row) > 2  else ''),
+                    'horas_dobles':        to_num(row[3]  if len(row) > 3  else ''),
+                    'horas_triples':       to_num(row[4]  if len(row) > 4  else ''),
+                    'dias_falta':          to_num(row[5]  if len(row) > 5  else ''),
+                    'dias_permiso_sg':     to_num(row[6]  if len(row) > 6  else ''),
+                    'dias_vacaciones':     to_num(row[7]  if len(row) > 7  else ''),
+                    'dias_incapacidad':    to_num(row[8]  if len(row) > 8  else ''),
+                    'horas_festivo':       to_num(row[9]  if len(row) > 9  else ''),
+                    'horas_descanso_trab': to_num(row[10] if len(row) > 10 else ''),
+                    'equipo':              str(row[11]).strip() if len(row) > 11 else '',
+                    'puesto':              str(row[12]).strip() if len(row) > 12 else '',
+                    'estatus':             str(row[13]).strip() if len(row) > 13 else '',
+                    'neto':                to_num(row[14] if len(row) > 14 else ''),
+                })
 
         return JsonResponse({'ok': True, 'total': len(filas), 'muestra': filas[:5], 'filas': filas})
     except Exception as e:
