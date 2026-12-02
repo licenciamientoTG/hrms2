@@ -1373,6 +1373,64 @@ def prenomina_semana_json(request):
     })
 
 
+def _to_num_presupuesto(val):
+    """Convierte una celda de presupuesto (float, int o texto con $/comas) a número."""
+    if val is None or val == '' or val == '—':
+        return 0
+    try:
+        return float(val)
+    except (ValueError, TypeError):
+        try:
+            # Limpiar formato de moneda: "$656,419" → 656419.0
+            limpio = str(val).replace('$', '').replace(',', '').strip()
+            return float(limpio) if limpio else 0
+        except (ValueError, TypeError):
+            return 0
+
+
+def _construir_filas_presupuesto(rows):
+    """A partir de filas crudas (codigo, nombre, maxima, super, diesel, total),
+    normaliza los valores y determina el team_key de cada una.
+
+    Usado tanto por el parser de Excel como por el de texto pegado, para que
+    ambos caminos mapeen códigos de estación de forma idéntica.
+    """
+    from apps.incentives.constants import EXCEL_CODE_TO_TEAM_KEY
+
+    filas = []
+    for codigo, nombre, maxima_raw, super_raw, diesel_raw, total_raw in rows:
+        # openpyxl devuelve celdas numéricas como float (ej. 4188.0); convertir a entero primero
+        if isinstance(codigo, float):
+            codigo = str(int(codigo))
+        else:
+            codigo = str(codigo).strip() if codigo is not None else ''
+        nombre = str(nombre).strip() if nombre is not None else ''
+        if not codigo:
+            continue
+
+        team_key = None
+        if codigo in STATION_TEAMS:
+            team_key = codigo
+        elif codigo in EXCEL_CODE_TO_TEAM_KEY:
+            team_key = EXCEL_CODE_TO_TEAM_KEY[codigo]
+
+        filas.append({
+            'codigo': codigo,
+            'nombre_excel': nombre,
+            'nombre_sistema': STATION_TEAMS.get(team_key, '—') if team_key else '—',
+            'team_key': team_key,
+            'maxima': _to_num_presupuesto(maxima_raw),
+            'super': _to_num_presupuesto(super_raw),
+            'diesel': _to_num_presupuesto(diesel_raw),
+            'total': _to_num_presupuesto(total_raw),
+            'match': team_key is not None,
+        })
+
+    coincidencias = sum(1 for f in filas if f['match'])
+    sin_match = len(filas) - coincidencias
+    return filas, coincidencias, sin_match
+
+
 @login_required
 @require_POST
 def parsear_excel_ventas(request):
@@ -1386,64 +1444,96 @@ def parsear_excel_ventas(request):
 
     try:
         import openpyxl
-        from apps.incentives.constants import EXCEL_CODE_TO_TEAM_KEY
         wb = openpyxl.load_workbook(archivo, data_only=True)
         ws = wb.active
 
-        filas = []
+        rows = []
         for row in ws.iter_rows(min_row=4, values_only=True):
-            codigo = row[0]
-            nombre = row[1]
+            codigo, nombre = row[0], row[1]
             if codigo is None and nombre is None:
                 continue
+            rows.append((
+                codigo, nombre,
+                row[2] if len(row) > 2 else None,
+                row[3] if len(row) > 3 else None,
+                row[4] if len(row) > 4 else None,
+                row[5] if len(row) > 5 else None,
+            ))
 
-            # openpyxl devuelve celdas numéricas como float (ej. 4188.0); convertir a entero primero
-            if isinstance(codigo, float):
-                codigo = str(int(codigo))
-            else:
-                codigo = str(codigo).strip() if codigo is not None else ''
-            nombre = str(nombre).strip() if nombre is not None else ''
+        filas, coincidencias, sin_match = _construir_filas_presupuesto(rows)
+        return JsonResponse({
+            'ok': True,
+            'filas': filas,
+            'coincidencias': coincidencias,
+            'sin_match': sin_match,
+        })
 
-            def to_num(val):
-                if val is None or val == '' or val == '—':
-                    return 0
-                try:
-                    return float(val)
-                except (ValueError, TypeError):
-                    try:
-                        # Limpiar formato de moneda: "$656,419" → 656419.0
-                        limpio = str(val).replace('$', '').replace(',', '').strip()
-                        return float(limpio) if limpio else 0
-                    except (ValueError, TypeError):
-                        return 0
+    except Exception as e:
+        return JsonResponse({'ok': False, 'error': str(e)}, status=500)
 
-            maxima = to_num(row[2] if len(row) > 2 else None)
-            super_  = to_num(row[3] if len(row) > 3 else None)
-            diesel  = to_num(row[4] if len(row) > 4 else None)
-            total   = to_num(row[5] if len(row) > 5 else None)
 
-            # Determinar team_key
-            team_key = None
-            if codigo in STATION_TEAMS:
-                team_key = codigo
-            elif codigo in EXCEL_CODE_TO_TEAM_KEY:
-                team_key = EXCEL_CODE_TO_TEAM_KEY[codigo]
+@login_required
+@require_POST
+def parsear_texto_ventas(request):
+    """Recibe una tabla de presupuesto pegada como texto (copiada de Excel con Ctrl+C),
+    la parsea y devuelve vista previa. Usa el mismo mapeo de códigos que el Excel."""
+    if _get_rol_incentivos(request.user) != 'operaciones':
+        return JsonResponse({'ok': False, 'error': 'Sin permiso'}, status=403)
 
-            filas.append({
-                'codigo': codigo,
-                'nombre_excel': nombre,
-                'nombre_sistema': STATION_TEAMS.get(team_key, '—') if team_key else '—',
-                'team_key': team_key,
-                'maxima': maxima,
-                'super': super_,
-                'diesel': diesel,
-                'total': total,
-                'match': team_key is not None,
-            })
+    try:
+        data = json.loads(request.body)
+        texto = data.get('texto', '')
+    except json.JSONDecodeError:
+        return JsonResponse({'ok': False, 'error': 'Datos inválidos'}, status=400)
 
-        coincidencias = sum(1 for f in filas if f['match'])
-        sin_match = len(filas) - coincidencias
+    if not isinstance(texto, str) or not texto.strip():
+        return JsonResponse({'ok': False, 'error': 'No se pegó ninguna tabla'}, status=400)
 
+    MAX_TEXTO_LEN = 20000
+    if len(texto) > MAX_TEXTO_LEN:
+        return JsonResponse({
+            'ok': False,
+            'error': f'El texto pegado es demasiado grande (máximo {MAX_TEXTO_LEN} caracteres). Pega únicamente la tabla de presupuesto.',
+        }, status=400)
+
+    if '\t' not in texto:
+        return JsonResponse({
+            'ok': False,
+            'error': 'No se detectaron columnas. Copia las celdas directamente desde Excel (Ctrl+C) y pégalas aquí.',
+        }, status=400)
+
+    MAX_FILAS = 300  # muy por encima del número real de estaciones; evita abusos con texto basura
+    import re
+    try:
+        rows = []
+        for linea in texto.splitlines():
+            if not linea.strip():
+                continue
+            celdas = [c.strip() for c in linea.split('\t')]
+            codigo = celdas[0] if celdas else ''
+            if not re.match(r'^\d{1,10}$', codigo):
+                continue  # encabezado u otra fila que no inicia con un código numérico de estación
+            nombre = (celdas[1] if len(celdas) > 1 else '')[:200]
+            rows.append((
+                codigo, nombre,
+                celdas[2] if len(celdas) > 2 else None,
+                celdas[3] if len(celdas) > 3 else None,
+                celdas[4] if len(celdas) > 4 else None,
+                celdas[5] if len(celdas) > 5 else None,
+            ))
+            if len(rows) > MAX_FILAS:
+                return JsonResponse({
+                    'ok': False,
+                    'error': f'Se detectaron demasiadas filas (máximo {MAX_FILAS}). Pega únicamente la tabla de presupuesto por estación.',
+                }, status=400)
+
+        if not rows:
+            return JsonResponse({
+                'ok': False,
+                'error': 'No se encontraron filas con código numérico de estación.',
+            }, status=400)
+
+        filas, coincidencias, sin_match = _construir_filas_presupuesto(rows)
         return JsonResponse({
             'ok': True,
             'filas': filas,
