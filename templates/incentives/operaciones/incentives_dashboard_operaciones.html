@@ -137,15 +137,36 @@
         {# ── Paso 2: zona de subida ── #}
         <div id="upload-zona-wrapper" class="d-none mb-3">
           <label class="form-label fw-semibold mb-1">
-            <span class="badge bg-primary rounded-pill me-1">2</span> Sube el archivo Excel
+            <span class="badge bg-primary rounded-pill me-1">2</span> Ingresa el presupuesto
           </label>
-          <label class="ops-upload-zone" style="max-width:520px;display:block;" id="upload-zone" for="input-excel">
-            <i class="fas fa-upload fa-2x mb-2" style="color:#adb5bd;" id="upload-icon"></i>
-            <div class="fw-semibold text-muted" id="upload-label">Haz clic para seleccionar el archivo Excel de presupuesto</div>
-            <div class="text-muted" style="font-size:12px;">.xlsx o .xls</div>
-            <input type="file" id="input-excel" accept=".xlsx,.xls" class="d-none">
-          </label>
-          <div id="upload-error" class="alert alert-danger mt-2 py-2 d-none" style="max-width:520px;"></div>
+          <div class="btn-group btn-group-sm mb-2" role="group">
+            <button type="button" class="btn btn-outline-primary active" id="btn-modo-texto">
+              <i class="fas fa-paste me-1"></i>Pegar tabla
+            </button>
+            <button type="button" class="btn btn-outline-primary" id="btn-modo-archivo">
+              <i class="fas fa-file-excel me-1"></i>Subir archivo
+            </button>
+          </div>
+
+          <div id="modo-texto-wrapper">
+            <textarea id="input-texto-presupuesto" class="form-control" rows="8" maxlength="20000"
+                      style="max-width:720px; font-family:monospace; font-size:12px;"
+                      placeholder="Selecciona en Excel las celdas de Código, Estación, Máxima, Super, Diesel y Total, copia (Ctrl+C) y pega aquí (Ctrl+V)."></textarea>
+            <button type="button" class="btn btn-primary btn-sm mt-2" id="btn-procesar-texto">
+              <i class="fas fa-magic me-1"></i> Procesar tabla
+            </button>
+            <div id="texto-error" class="alert alert-danger mt-2 py-2 d-none" style="max-width:720px;"></div>
+          </div>
+
+          <div id="modo-archivo-wrapper" class="d-none">
+            <label class="ops-upload-zone" style="max-width:520px;display:block;" id="upload-zone" for="input-excel">
+              <i class="fas fa-upload fa-2x mb-2" style="color:#adb5bd;" id="upload-icon"></i>
+              <div class="fw-semibold text-muted" id="upload-label">Haz clic para seleccionar el archivo Excel de presupuesto</div>
+              <div class="text-muted" style="font-size:12px;">.xlsx o .xls</div>
+              <input type="file" id="input-excel" accept=".xlsx,.xls" class="d-none">
+            </label>
+            <div id="upload-error" class="alert alert-danger mt-2 py-2 d-none" style="max-width:520px;"></div>
+          </div>
         </div>
 
         {# ── Paso 3: preview ── #}
@@ -236,12 +257,12 @@
                 <i class="fas fa-sliders-h"></i>
               </button>
             </td>
-            <td class="text-end col-group-start">{% if row.pm_gas %}{{ row.pm_gas|floatformat:"0"|intcomma }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
-            <td class="text-end">{{ row.pm_diesel|floatformat:"0"|intcomma }}</td>
-            <td class="text-end fw-semibold">{% if row.pm_total %}{{ row.pm_total|floatformat:"0"|intcomma }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
-            <td class="text-end col-group-start">{% if row.ps_gas %}{{ row.ps_gas|floatformat:"0"|intcomma }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
-            <td class="text-end">{{ row.ps_diesel|floatformat:"0"|intcomma }}</td>
-            <td class="text-end fw-semibold">{{ row.ps_total|floatformat:"0"|intcomma }}</td>
+            <td class="text-end col-group-start">{% if row.pm_gas %}{{ row.pm_gas|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-end">{% if row.pm_diesel %}{{ row.pm_diesel|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-end fw-semibold">{% if row.pm_total %}{{ row.pm_total|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-end col-group-start">{% if row.ps_gas %}{{ row.ps_gas|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-end">{% if row.ps_diesel %}{{ row.ps_diesel|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-end fw-semibold">{% if row.ps_total %}{{ row.ps_total|floatformat:"0"|intcomma }}{% endif %}</td>
             <td class="ventas-loading col-group-start" colspan="6"><span class="spinner-border spinner-border-sm"></span></td>
           </tr>
           {% endfor %}
@@ -249,12 +270,12 @@
         <tfoot>
           <tr>
             <td colspan="3" class="text-center">TOTALES</td>
-            <td class="text-end col-group-start">{{ totales_ppto.pm_gas|floatformat:"0"|intcomma }}</td>
-            <td class="text-end">{{ totales_ppto.pm_diesel|floatformat:"0"|intcomma }}</td>
-            <td class="text-end">{{ totales_ppto.pm_total|floatformat:"0"|intcomma }}</td>
-            <td class="text-end col-group-start">{{ totales_ppto.ps_gas|floatformat:"0"|intcomma }}</td>
-            <td class="text-end">{{ totales_ppto.ps_diesel|floatformat:"0"|intcomma }}</td>
-            <td class="text-end">{{ totales_ppto.ps_total|floatformat:"0"|intcomma }}</td>
+            <td class="text-end col-group-start">{% if totales_ppto.pm_gas %}{{ totales_ppto.pm_gas|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-end">{% if totales_ppto.pm_diesel %}{{ totales_ppto.pm_diesel|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-end">{% if totales_ppto.pm_total %}{{ totales_ppto.pm_total|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-end col-group-start">{% if totales_ppto.ps_gas %}{{ totales_ppto.ps_gas|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-end">{% if totales_ppto.ps_diesel %}{{ totales_ppto.ps_diesel|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-end">{% if totales_ppto.ps_total %}{{ totales_ppto.ps_total|floatformat:"0"|intcomma }}{% endif %}</td>
             <td class="text-end col-group-start" id="tot-vs-gas">—</td>
             <td class="text-end" id="tot-dif-gas">—</td>
             <td class="text-end col-pair-sep" id="tot-vs-diesel">—</td>
@@ -331,6 +352,7 @@
 <script>
 const CSRF_TOKEN         = "{{ csrf_token }}";
 const URL_PARSEAR        = "{% url 'parsear_excel_ventas' %}";
+const URL_PARSEAR_TEXTO  = "{% url 'parsear_texto_ventas' %}";
 const URL_GUARDAR        = "{% url 'guardar_presupuesto_ventas' %}";
 const URL_VENTAS         = "{% url 'ventas_sg12_json' %}";
 const URL_PPTO_MES           = "{% url 'presupuesto_mes_json' %}";
@@ -339,6 +361,9 @@ const URL_GUARDAR_SEMANA     = "{% url 'guardar_presupuesto_semana' %}";
 const SEMANA_OVERRIDE_DEFAULT = "{{ semana_override }}";
 const MESES_CON_PPTO     = new Set({{ meses_con_ppto_json|safe }});
 const fmt = n => (n || 0).toLocaleString('es-MX', {minimumFractionDigits: 0, maximumFractionDigits: 0});
+const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}[c]));
 
 // ── Selector de semana → rellena fechas y hace submit ─────────────────────
 document.getElementById('semana-picker')?.addEventListener('change', function () {
@@ -391,6 +416,10 @@ document.getElementById('modal-presupuesto')?.addEventListener('show.bs.modal', 
   if (label) label.textContent = 'Haz clic para seleccionar el archivo Excel de presupuesto';
   if (inp)   inp.value = '';
   if (errEl) errEl.classList.add('d-none');
+  const textoArea = document.getElementById('input-texto-presupuesto');
+  if (textoArea) textoArea.value = '';
+  document.getElementById('texto-error')?.classList.add('d-none');
+  cambiarModoCarga('texto');
 });
 
 function actualizarTituloPreview() {
@@ -435,9 +464,9 @@ async function cargarPresupuestoExistente(mesYYYYMM) {
     tbody.innerHTML = data.filas.map(f => {
       totMax+=f.maxima; totSup+=f.super; totDie+=f.diesel; totTot+=f.total;
       return `<tr>
-        <td><code>${f.codigo}</code></td>
-        <td>${f.nombre_excel}</td>
-        <td>${f.nombre_sistema}</td>
+        <td><code>${escapeHtml(f.codigo)}</code></td>
+        <td>${escapeHtml(f.nombre_excel)}</td>
+        <td>${escapeHtml(f.nombre_sistema)}</td>
         <td class="text-end">${f.maxima ? fmt(f.maxima) : '<span class="text-muted">—</span>'}</td>
         <td class="text-end">${f.super  ? fmt(f.super)  : '<span class="text-muted">—</span>'}</td>
         <td class="text-end">${f.diesel ? fmt(f.diesel) : '<span class="text-muted">—</span>'}</td>
@@ -526,6 +555,55 @@ document.getElementById('input-excel')?.addEventListener('change', async functio
   }
 });
 
+// ── Toggle: subir archivo vs. pegar tabla ────────────────────────────────────
+function cambiarModoCarga(modo) {
+  const esArchivo = modo === 'archivo';
+  document.getElementById('btn-modo-archivo')?.classList.toggle('active', esArchivo);
+  document.getElementById('btn-modo-texto')?.classList.toggle('active', !esArchivo);
+  document.getElementById('modo-archivo-wrapper')?.classList.toggle('d-none', !esArchivo);
+  document.getElementById('modo-texto-wrapper')?.classList.toggle('d-none', esArchivo);
+}
+document.getElementById('btn-modo-archivo')?.addEventListener('click', () => cambiarModoCarga('archivo'));
+document.getElementById('btn-modo-texto')?.addEventListener('click', () => cambiarModoCarga('texto'));
+
+document.getElementById('btn-procesar-texto')?.addEventListener('click', async function () {
+  const btn    = this;
+  const texto  = document.getElementById('input-texto-presupuesto')?.value || '';
+  const errEl  = document.getElementById('texto-error');
+  errEl.classList.add('d-none');
+  document.getElementById('preview-card').classList.add('d-none');
+
+  if (!texto.trim()) {
+    errEl.textContent = 'Pega primero la tabla copiada de Excel.';
+    errEl.classList.remove('d-none');
+    return;
+  }
+  if (texto.length > 20000) {
+    errEl.textContent = 'El texto pegado es demasiado grande. Pega únicamente la tabla de presupuesto.';
+    errEl.classList.remove('d-none');
+    return;
+  }
+
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i> Procesando…';
+  try {
+    const res  = await fetch(URL_PARSEAR_TEXTO, {
+      method: 'POST',
+      headers: { 'X-CSRFToken': CSRF_TOKEN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ texto }),
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || 'Error al procesar la tabla');
+    renderPreview(data);
+  } catch (e) {
+    errEl.textContent = e.message;
+    errEl.classList.remove('d-none');
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fas fa-magic me-1"></i> Procesar tabla';
+  }
+});
+
 function renderPreview(data) {
   const card    = document.getElementById('preview-card');
   const badges  = document.getElementById('preview-badges');
@@ -540,7 +618,7 @@ function renderPreview(data) {
     totMax+=f.maxima; totSup+=f.super; totDie+=f.diesel; totTot+=f.total;
     const rc = f.match ? '' : 'class="table-danger"';
     return `<tr ${rc}>
-      <td><code>${f.codigo}</code></td><td>${f.nombre_excel}</td><td>${f.nombre_sistema}</td>
+      <td><code>${escapeHtml(f.codigo)}</code></td><td>${escapeHtml(f.nombre_excel)}</td><td>${escapeHtml(f.nombre_sistema)}</td>
       <td class="text-end">${f.maxima ? fmt(f.maxima) : '<span class="text-muted">—</span>'}</td>
       <td class="text-end">${f.super  ? fmt(f.super)  : '<span class="text-muted">—</span>'}</td>
       <td class="text-end">${f.diesel ? fmt(f.diesel) : '<span class="text-muted">—</span>'}</td>
@@ -622,6 +700,8 @@ document.getElementById('btn-confirmar')?.addEventListener('click', async functi
 (async function () {
   const fmtDif = n => (n >= 0 ? '' : '') + Math.round(n).toLocaleString('es-MX');
   const clsDif = n => n > 0 ? 'dif-pos' : n < 0 ? 'dif-neg' : '';
+  const fmtOrBlank = n => n ? fmt(n) : '';
+  const fmtDifOrBlank = n => n ? fmtDif(n) : '';
 
   const FECHA_INI  = "{{ fecha_ini|date:'Y-m-d' }}";
   const FECHA_FIN  = "{{ fecha_fin|date:'Y-m-d' }}";
@@ -679,14 +759,14 @@ document.getElementById('btn-confirmar')?.addEventListener('click', async functi
 
     loadingTd.removeAttribute('colspan');
     loadingTd.className = 'text-end col-group-start';
-    loadingTd.textContent = fmt(vsGas);
+    loadingTd.textContent = fmtOrBlank(vsGas);
 
     const cells = [
-      { cls: `text-end ${clsDif(difGas)}`,                   txt: fmtDif(difGas) },
-      { cls: 'text-end col-pair-sep',                        txt: fmt(vsDiesel) },
-      { cls: `text-end ${clsDif(difDiesel)}`,                txt: fmtDif(difDiesel) },
-      { cls: 'text-end fw-semibold col-pair-sep',            txt: fmt(vsTotal) },
-      { cls: `text-end ${clsDif(difTotal)}`,                 txt: fmtDif(difTotal) },
+      { cls: `text-end ${clsDif(difGas)}`,                   txt: fmtDifOrBlank(difGas) },
+      { cls: 'text-end col-pair-sep',                        txt: fmtOrBlank(vsDiesel) },
+      { cls: `text-end ${clsDif(difDiesel)}`,                txt: fmtDifOrBlank(difDiesel) },
+      { cls: 'text-end fw-semibold col-pair-sep',            txt: fmtOrBlank(vsTotal) },
+      { cls: `text-end ${clsDif(difTotal)}`,                 txt: fmtDifOrBlank(difTotal) },
     ];
     cells.forEach(c => {
       const td = document.createElement('td');
@@ -696,14 +776,14 @@ document.getElementById('btn-confirmar')?.addEventListener('click', async functi
     });
   });
 
-  document.getElementById('tot-vs-gas').textContent    = fmt(totVsGas);
-  document.getElementById('tot-dif-gas').textContent   = fmtDif(totDifGas);
+  document.getElementById('tot-vs-gas').textContent    = fmtOrBlank(totVsGas);
+  document.getElementById('tot-dif-gas').textContent   = fmtDifOrBlank(totDifGas);
   document.getElementById('tot-dif-gas').className     = `text-end ${clsDif(totDifGas)}`;
-  document.getElementById('tot-vs-diesel').textContent = fmt(totVsDiesel);
-  document.getElementById('tot-dif-diesel').textContent= fmtDif(totDifDiesel);
+  document.getElementById('tot-vs-diesel').textContent = fmtOrBlank(totVsDiesel);
+  document.getElementById('tot-dif-diesel').textContent= fmtDifOrBlank(totDifDiesel);
   document.getElementById('tot-dif-diesel').className  = `text-end ${clsDif(totDifDiesel)}`;
-  document.getElementById('tot-vs-total').textContent  = fmt(totVsTotal);
-  document.getElementById('tot-dif-total').textContent = fmtDif(totDifTotal);
+  document.getElementById('tot-vs-total').textContent  = fmtOrBlank(totVsTotal);
+  document.getElementById('tot-dif-total').textContent = fmtDifOrBlank(totDifTotal);
   document.getElementById('tot-dif-total').className   = `text-end fw-semibold ${clsDif(totDifTotal)}`;
 
   statusEl.innerHTML = '<i class="fas fa-check-circle text-success me-1"></i> Ventas actualizadas';
