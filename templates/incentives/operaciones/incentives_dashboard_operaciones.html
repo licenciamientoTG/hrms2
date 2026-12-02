@@ -16,7 +16,7 @@
   .badge-match   { background:#d1fae5; color:#065f46; font-size:10px; padding:3px 6px; border-radius:4px; }
   .badge-nomatch { background:#fee2e2; color:#991b1b; font-size:10px; padding:3px 6px; border-radius:4px; }
 
-  .ind-table { font-size: 11px; white-space: nowrap; border-collapse: collapse; width: 100%; }
+  .ind-table { font-size: 11px; white-space: nowrap; border-collapse: collapse; width: auto; }
   .ind-table th, .ind-table td { border: 1px solid #dee2e6; padding: 4px 8px; vertical-align: middle; }
 
   /* ── Cabecera por grupo ── */
@@ -47,7 +47,7 @@
   .dif-pos { background: #d1fae5; color: #065f46; font-weight: 500; }
   .dif-neg { background: #fee2e2; color: #991b1b; font-weight: 500; }
   .sin-ventas td { background: #fff3cd !important; }
-  .ventas-loading { text-align: center; color: #adb5bd; }
+  .ventas-loading { text-align: center; color: #adb5bd; white-space: normal; max-width: 220px; }
   .btn-override-semana { padding: 1px 5px; font-size: 10px; line-height: 1.2; }
   .override-badge { font-size: 9px; background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; border-radius: 3px; padding: 1px 4px; margin-left: 4px; vertical-align: middle; }
 </style>
@@ -257,12 +257,12 @@
                 <i class="fas fa-sliders-h"></i>
               </button>
             </td>
-            <td class="text-end col-group-start">{% if row.pm_gas %}{{ row.pm_gas|floatformat:"0"|intcomma }}{% endif %}</td>
-            <td class="text-end">{% if row.pm_diesel %}{{ row.pm_diesel|floatformat:"0"|intcomma }}{% endif %}</td>
-            <td class="text-end fw-semibold">{% if row.pm_total %}{{ row.pm_total|floatformat:"0"|intcomma }}{% endif %}</td>
-            <td class="text-end col-group-start">{% if row.ps_gas %}{{ row.ps_gas|floatformat:"0"|intcomma }}{% endif %}</td>
-            <td class="text-end">{% if row.ps_diesel %}{{ row.ps_diesel|floatformat:"0"|intcomma }}{% endif %}</td>
-            <td class="text-end fw-semibold">{% if row.ps_total %}{{ row.ps_total|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-center col-group-start">{% if row.pm_gas %}{{ row.pm_gas|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-center">{% if row.pm_diesel %}{{ row.pm_diesel|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-center fw-semibold">{% if row.pm_total %}{{ row.pm_total|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-center col-group-start">{% if row.ps_gas %}{{ row.ps_gas|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-center">{% if row.ps_diesel %}{{ row.ps_diesel|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-center fw-semibold">{% if row.ps_total %}{{ row.ps_total|floatformat:"0"|intcomma }}{% endif %}</td>
             <td class="ventas-loading col-group-start" colspan="6"><span class="spinner-border spinner-border-sm"></span></td>
           </tr>
           {% endfor %}
@@ -270,18 +270,18 @@
         <tfoot>
           <tr>
             <td colspan="3" class="text-center">TOTALES</td>
-            <td class="text-end col-group-start">{% if totales_ppto.pm_gas %}{{ totales_ppto.pm_gas|floatformat:"0"|intcomma }}{% endif %}</td>
-            <td class="text-end">{% if totales_ppto.pm_diesel %}{{ totales_ppto.pm_diesel|floatformat:"0"|intcomma }}{% endif %}</td>
-            <td class="text-end">{% if totales_ppto.pm_total %}{{ totales_ppto.pm_total|floatformat:"0"|intcomma }}{% endif %}</td>
-            <td class="text-end col-group-start">{% if totales_ppto.ps_gas %}{{ totales_ppto.ps_gas|floatformat:"0"|intcomma }}{% endif %}</td>
-            <td class="text-end">{% if totales_ppto.ps_diesel %}{{ totales_ppto.ps_diesel|floatformat:"0"|intcomma }}{% endif %}</td>
-            <td class="text-end">{% if totales_ppto.ps_total %}{{ totales_ppto.ps_total|floatformat:"0"|intcomma }}{% endif %}</td>
-            <td class="text-end col-group-start" id="tot-vs-gas">—</td>
-            <td class="text-end" id="tot-dif-gas">—</td>
-            <td class="text-end col-pair-sep" id="tot-vs-diesel">—</td>
-            <td class="text-end" id="tot-dif-diesel">—</td>
-            <td class="text-end fw-semibold col-pair-sep" id="tot-vs-total">—</td>
-            <td class="text-end" id="tot-dif-total">—</td>
+            <td class="text-center col-group-start">{% if totales_ppto.pm_gas %}{{ totales_ppto.pm_gas|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-center">{% if totales_ppto.pm_diesel %}{{ totales_ppto.pm_diesel|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-center">{% if totales_ppto.pm_total %}{{ totales_ppto.pm_total|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-center col-group-start">{% if totales_ppto.ps_gas %}{{ totales_ppto.ps_gas|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-center">{% if totales_ppto.ps_diesel %}{{ totales_ppto.ps_diesel|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-center">{% if totales_ppto.ps_total %}{{ totales_ppto.ps_total|floatformat:"0"|intcomma }}{% endif %}</td>
+            <td class="text-center col-group-start" id="tot-vs-gas">—</td>
+            <td class="text-center" id="tot-dif-gas">—</td>
+            <td class="text-center col-pair-sep" id="tot-vs-diesel">—</td>
+            <td class="text-center" id="tot-dif-diesel">—</td>
+            <td class="text-center fw-semibold col-pair-sep" id="tot-vs-total">—</td>
+            <td class="text-center" id="tot-dif-total">—</td>
           </tr>
         </tfoot>
       </table>
@@ -359,6 +359,8 @@ const URL_PPTO_MES           = "{% url 'presupuesto_mes_json' %}";
 const URL_PPTO_SEMANA        = "{% url 'presupuesto_semana_json' %}";
 const URL_GUARDAR_SEMANA     = "{% url 'guardar_presupuesto_semana' %}";
 const SEMANA_OVERRIDE_DEFAULT = "{{ semana_override }}";
+const SEMANA_NUM_ACTUAL  = "{{ semana_num|stringformat:'02d' }}";
+const SEMANA_YEAR_ACTUAL = "{{ semana_year }}".slice(-2);
 const MESES_CON_PPTO     = new Set({{ meses_con_ppto_json|safe }});
 const fmt = n => (n || 0).toLocaleString('es-MX', {minimumFractionDigits: 0, maximumFractionDigits: 0});
 const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({
@@ -467,9 +469,9 @@ async function cargarPresupuestoExistente(mesYYYYMM) {
         <td><code>${escapeHtml(f.codigo)}</code></td>
         <td>${escapeHtml(f.nombre_excel)}</td>
         <td>${escapeHtml(f.nombre_sistema)}</td>
-        <td class="text-end">${f.maxima ? fmt(f.maxima) : '<span class="text-muted">—</span>'}</td>
-        <td class="text-end">${f.super  ? fmt(f.super)  : '<span class="text-muted">—</span>'}</td>
-        <td class="text-end">${f.diesel ? fmt(f.diesel) : '<span class="text-muted">—</span>'}</td>
+        <td class="text-end">${f.maxima ? fmt(f.maxima) : ''}</td>
+        <td class="text-end">${f.super  ? fmt(f.super)  : ''}</td>
+        <td class="text-end">${f.diesel ? fmt(f.diesel) : ''}</td>
         <td class="text-end fw-semibold">${fmt(f.total)}</td>
       </tr>`;
     }).join('');
@@ -619,9 +621,9 @@ function renderPreview(data) {
     const rc = f.match ? '' : 'class="table-danger"';
     return `<tr ${rc}>
       <td><code>${escapeHtml(f.codigo)}</code></td><td>${escapeHtml(f.nombre_excel)}</td><td>${escapeHtml(f.nombre_sistema)}</td>
-      <td class="text-end">${f.maxima ? fmt(f.maxima) : '<span class="text-muted">—</span>'}</td>
-      <td class="text-end">${f.super  ? fmt(f.super)  : '<span class="text-muted">—</span>'}</td>
-      <td class="text-end">${f.diesel ? fmt(f.diesel) : '<span class="text-muted">—</span>'}</td>
+      <td class="text-end">${f.maxima ? fmt(f.maxima) : ''}</td>
+      <td class="text-end">${f.super  ? fmt(f.super)  : ''}</td>
+      <td class="text-end">${f.diesel ? fmt(f.diesel) : ''}</td>
       <td class="text-end fw-semibold">${fmt(f.total)}</td>
     </tr>`;
   }).join('');
@@ -741,9 +743,12 @@ document.getElementById('btn-confirmar')?.addEventListener('click', async functi
     if (!v) {
       const esSheetsStation = (tk === 'Praxedis' || tk === 'Colosio');
       tr.classList.add('sin-ventas');
-      loadingTd.textContent = esSheetsStation
-        ? (data.sheets_error ? `Sin datos (Sheets: ${data.sheets_error})` : 'Sin datos de Google Sheets')
-        : 'Sin datos de ControlGas';
+      if (esSheetsStation && data.sheets_error) {
+        loadingTd.textContent = `Datos no encontrados en Sheets de la semana ${SEMANA_NUM_ACTUAL}-${SEMANA_YEAR_ACTUAL}`;
+        loadingTd.title = data.sheets_error;
+      } else {
+        loadingTd.textContent = esSheetsStation ? 'Sin datos de Google Sheets' : 'Sin datos de ControlGas';
+      }
       return;
     }
 
@@ -758,15 +763,15 @@ document.getElementById('btn-confirmar')?.addEventListener('click', async functi
     totDifGas   += difGas;   totDifDiesel += difDiesel; totDifTotal += difTotal;
 
     loadingTd.removeAttribute('colspan');
-    loadingTd.className = 'text-end col-group-start';
+    loadingTd.className = 'text-center col-group-start';
     loadingTd.textContent = fmtOrBlank(vsGas);
 
     const cells = [
-      { cls: `text-end ${clsDif(difGas)}`,                   txt: fmtDifOrBlank(difGas) },
-      { cls: 'text-end col-pair-sep',                        txt: fmtOrBlank(vsDiesel) },
-      { cls: `text-end ${clsDif(difDiesel)}`,                txt: fmtDifOrBlank(difDiesel) },
-      { cls: 'text-end fw-semibold col-pair-sep',            txt: fmtOrBlank(vsTotal) },
-      { cls: `text-end ${clsDif(difTotal)}`,                 txt: fmtDifOrBlank(difTotal) },
+      { cls: `text-center ${clsDif(difGas)}`,                   txt: fmtDifOrBlank(difGas) },
+      { cls: 'text-center col-pair-sep',                        txt: fmtOrBlank(vsDiesel) },
+      { cls: `text-center ${clsDif(difDiesel)}`,                txt: fmtDifOrBlank(difDiesel) },
+      { cls: 'text-center fw-semibold col-pair-sep',            txt: fmtOrBlank(vsTotal) },
+      { cls: `text-center ${clsDif(difTotal)}`,                 txt: fmtDifOrBlank(difTotal) },
     ];
     cells.forEach(c => {
       const td = document.createElement('td');
@@ -778,13 +783,13 @@ document.getElementById('btn-confirmar')?.addEventListener('click', async functi
 
   document.getElementById('tot-vs-gas').textContent    = fmtOrBlank(totVsGas);
   document.getElementById('tot-dif-gas').textContent   = fmtDifOrBlank(totDifGas);
-  document.getElementById('tot-dif-gas').className     = `text-end ${clsDif(totDifGas)}`;
+  document.getElementById('tot-dif-gas').className     = `text-center ${clsDif(totDifGas)}`;
   document.getElementById('tot-vs-diesel').textContent = fmtOrBlank(totVsDiesel);
   document.getElementById('tot-dif-diesel').textContent= fmtDifOrBlank(totDifDiesel);
-  document.getElementById('tot-dif-diesel').className  = `text-end ${clsDif(totDifDiesel)}`;
+  document.getElementById('tot-dif-diesel').className  = `text-center ${clsDif(totDifDiesel)}`;
   document.getElementById('tot-vs-total').textContent  = fmtOrBlank(totVsTotal);
   document.getElementById('tot-dif-total').textContent = fmtDifOrBlank(totDifTotal);
-  document.getElementById('tot-dif-total').className   = `text-end fw-semibold ${clsDif(totDifTotal)}`;
+  document.getElementById('tot-dif-total').className   = `text-center fw-semibold ${clsDif(totDifTotal)}`;
 
   statusEl.innerHTML = '<i class="fas fa-check-circle text-success me-1"></i> Ventas actualizadas';
 
