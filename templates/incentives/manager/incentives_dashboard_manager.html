@@ -152,7 +152,7 @@
         </thead>
         <tbody>
           {% for tipo in tipos %}
-          {% if tipo == "Diesel" or tipo == "Encargado" %}
+          {% if tipo == "Encargado" or tipo == "Diesel" and tiene_diesel %}
           <tr class="tipo-empleado-only">
             <td class="fw-semibold">{{ tipo }}</td>
             {% for day in days %}
