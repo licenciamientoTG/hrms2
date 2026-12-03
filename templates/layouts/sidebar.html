@@ -231,7 +231,7 @@
             {% endif %}
 
             {% comment %} {% if not user.is_staff or perms.archive.view_archive %} {% endcomment %}
-            {% if perms.archive.view_archive %}
+            {% comment %} {% if perms.archive.view_archive %}
                 <li class="sidebar-item {% if 'archive' in request.resolver_match.url_name %}active{% endif %}">
                     <a class="sidebar-link" href="{% url 'archive_dashboard' %}">
                         <i class="fa-solid fa-folder"></i>
@@ -245,10 +245,10 @@
                         </span>
                     </a>
                 </li>
-            {% endif %}
+            {% endif %} {% endcomment %}
 
             {% comment %} {% if not user.is_staff or perms.onboarding.view_onboardingtask %} {% endcomment %}
-            {% if perms.onboarding.view_onboardingtask %}
+            {% comment %} {% if perms.onboarding.view_onboardingtask %}
                 <li class="sidebar-item {% if 'onboarding' in request.resolver_match.url_name %}active{% endif %}">
                     <a class="sidebar-link" href="{% url 'onboarding_dashboard' %}">
                         <i class="fa-solid fa-user-plus"></i>
@@ -262,9 +262,9 @@
                         </span>
                     </a>
                 </li>
-            {% endif %}
+            {% endif %} {% endcomment %}
 
-            {% if user.is_superuser %}
+            {% comment %} {% if user.is_superuser %}
                 <li class="sidebar-item {% if 'document' in request.resolver_match.url_name %}active{% endif %}">
                     <a class="sidebar-link" href="{% url 'document_dashboard' %}">
                         <i class="fa-solid fa-folder-open"></i>
@@ -278,11 +278,11 @@
                         </span>
                     </a>
                 </li>
-            {% endif %}
+            {% endif %} {% endcomment %}
                 
                 
             {% comment %} {% if not user.is_staff or perms.job_offers.view_joboffer %} {% endcomment %}
-            {% if perms.job_offers.view_joboffer %}
+            {% comment %} {% if perms.job_offers.view_joboffer %}
                 <li class="sidebar-item {% if 'job' in request.resolver_match.url_name %}active{% endif %}">
                     <a class="sidebar-link" href="{% url 'job_offers_dashboard' %}">
                         <i class="fa-solid fa-briefcase"></i>
@@ -296,7 +296,7 @@
                         </span>
                     </a>
                 </li>
-            {% endif %}
+            {% endif %} {% endcomment %}
 
             {% if perms.incentives.Modulo_incentivos %}
                 <li class="sidebar-item {% if 'incentive' in request.resolver_match.url_name %}active{% endif %}">
@@ -308,7 +308,7 @@
             {% endif %}
 
             {% comment %} {% if not user.is_staff or perms.policies.view_policy %} {% endcomment %}
-            {% if perms.policies.view_policy %}    
+            {% comment %} {% if perms.policies.view_policy %}    
                 <li class="sidebar-item {% if 'policies' in request.resolver_match.url_name %}active{% endif %}">
                     <a class="sidebar-link" href="{% url 'policies_dashboard_view' %}">
                         <i class="fa-solid fa-landmark"></i>
@@ -322,10 +322,10 @@
                         </span>
                     </a>
                 </li>
-            {% endif %}
+            {% endif %} {% endcomment %}
 
             {% comment %} {% if not user.is_staff or perms.career.view_careerplan %} {% endcomment %}
-            {% if perms.career.view_careerplan %}
+            {% comment %} {% if perms.career.view_careerplan %}
                 <li class="sidebar-item {% if 'career' in request.resolver_match.url_name %}active{% endif %}">
                     <a class="sidebar-link" href="{% url 'career_plan_dashboard' %}">
                         <i class="fa-solid fa-road"></i>
@@ -339,10 +339,10 @@
                         </span>
                     </a>
                 </li>
-            {% endif %}
+            {% endif %} {% endcomment %}
 
             {% comment %} {% if perms.staff_requisitions.add_staffrequisition or perms.staff_requisitions.view_staffrequisition %} {% endcomment %}
-            {% if perms.staff_requisitions.view_staffrequisition %}
+            {% comment %} {% if perms.staff_requisitions.view_staffrequisition %}
                 <li class="sidebar-item {% if 'staff' in request.resolver_match.url_name %}active{% endif %}">
                     <a class="sidebar-link" href="{% url 'staff_requisitions_home' %}">
                         <i class="fa-solid fa-user-tie"></i>
@@ -356,7 +356,7 @@
                         </span>
                     </a>
                 </li>
-            {% endif %}
+            {% endif %} {% endcomment %}
 
         </div>
     </nav>

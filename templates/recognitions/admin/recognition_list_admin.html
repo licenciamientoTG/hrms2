@@ -50,18 +50,26 @@
 
 <div class="card p-3">
   <!-- Buscador -->
-  <form class="mb-3" method="get">
-    <input type="hidden" name="status" value="{{ status_filter }}">
-    <input type="hidden" name="order" value="{{ order }}">
-    <div class="input-group">
-      <input type="text" name="q" value="{{ q }}" class="form-control"
-             placeholder="🔍 Buscar por mensaje, categoría o autor...">
-      <button class="btn btn-outline-secondary" type="submit">Buscar</button>
-      {% if q or status_filter %}
-        <a href="{% url 'recognition_list_admin' %}" class="btn btn-outline-danger">Limpiar</a>
-      {% endif %}
-    </div>
-  </form>
+  <div class="d-flex flex-wrap gap-2 align-items-start mb-3">
+    <form class="flex-grow-1" method="get">
+      <input type="hidden" name="status" value="{{ status_filter }}">
+      <input type="hidden" name="order" value="{{ order }}">
+      <div class="input-group">
+        <input type="text" name="q" value="{{ q }}" class="form-control"
+               placeholder="🔍 Buscar por mensaje, categoría o autor...">
+        <button class="btn btn-outline-secondary" type="submit">Buscar</button>
+        {% if q or status_filter %}
+          <a href="{% url 'recognition_list_admin' %}" class="btn btn-outline-danger">Limpiar</a>
+        {% endif %}
+      </div>
+    </form>
+    <form method="post" action="{% url 'recognition_sync_birthdays' %}">
+      {% csrf_token %}
+      <button class="btn btn-outline-primary" type="submit">
+        <i class="fa fa-rotate"></i> Actualizar cumpleaños
+      </button>
+    </form>
+  </div>
 
   <!-- Tabla -->
   <div class="table-responsive">

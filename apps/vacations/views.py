@@ -847,7 +847,11 @@ def vacation_form_manager(request):
         qs = qs.filter(tipo_solicitud=tipo)
 
     if q:
-        qs = qs.filter(Q(user__first_name__icontains=q) | Q(user__last_name__icontains=q))
+        qs = qs.filter(
+            Q(user__first_name__icontains=q) |
+            Q(user__last_name__icontains=q) |
+            Q(user__employee__employee_number__icontains=q)
+        )
 
     page_obj = Paginator(qs, 20).get_page(request.GET.get('page'))
 
@@ -1050,7 +1054,12 @@ def vacation_form_rh(request):
         if tipo:
             qs = qs.filter(tipo_solicitud=tipo)
     if q:
-        qs = qs.filter(Q(id__icontains=q) | Q(user__first_name__icontains=q) | Q(user__last_name__icontains=q))
+        qs = qs.filter(
+            Q(id__icontains=q) |
+            Q(user__first_name__icontains=q) |
+            Q(user__last_name__icontains=q) |
+            Q(user__employee__employee_number__icontains=q)
+        )
     if company:
         qs = qs.filter(user__employee__company=company)
 
@@ -1068,7 +1077,12 @@ def vacation_form_rh(request):
     elif tipo:
         authorized_qs = authorized_qs.filter(tipo_solicitud=tipo)
     if q:
-        authorized_qs = authorized_qs.filter(Q(id__icontains=q) | Q(user__first_name__icontains=q) | Q(user__last_name__icontains=q))
+        authorized_qs = authorized_qs.filter(
+            Q(id__icontains=q) |
+            Q(user__first_name__icontains=q) |
+            Q(user__last_name__icontains=q) |
+            Q(user__employee__employee_number__icontains=q)
+        )
     if company:
         authorized_qs = authorized_qs.filter(user__employee__company=company)
     authorized_count = authorized_qs.count()
@@ -1175,7 +1189,12 @@ def vacation_finalize_all(request):
     elif tipo:
         qs = qs.filter(tipo_solicitud=tipo)
     if q:
-        qs = qs.filter(Q(id__icontains=q) | Q(user__first_name__icontains=q) | Q(user__last_name__icontains=q))
+        qs = qs.filter(
+            Q(id__icontains=q) |
+            Q(user__first_name__icontains=q) |
+            Q(user__last_name__icontains=q) |
+            Q(user__employee__employee_number__icontains=q)
+        )
     if company:
         qs = qs.filter(user__employee__company=company)
 
@@ -1256,7 +1275,11 @@ def vacation_export_csv(request):
             qs = qs.filter(tipo_solicitud=tipo)
 
     if q:
-        qs = qs.filter(Q(user__first_name__icontains=q) | Q(user__last_name__icontains=q))
+        qs = qs.filter(
+            Q(user__first_name__icontains=q) |
+            Q(user__last_name__icontains=q) |
+            Q(user__employee__employee_number__icontains=q)
+        )
     if company:
         qs = qs.filter(user__employee__company=company)
 
