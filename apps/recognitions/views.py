@@ -863,6 +863,36 @@ def recognition_delete_any(request, pk):
 
 
 @login_required
+@user_passes_test(lambda u: u.is_staff)
+@require_POST
+def recognition_sync_birthdays(request):
+    from .drive_birthdays_service import sync_birthday_recognitions
+
+    resultado = sync_birthday_recognitions(request.user)
+
+    if resultado['error']:
+        messages.error(request, f"Error al sincronizar cumpleaños: {resultado['error']}")
+    else:
+        partes = []
+        if resultado['created']:
+            partes.append(f"{len(resultado['created'])} comunicado(s) nuevo(s): " +
+                           ", ".join(nombre for _f, nombre, _d in resultado['created']))
+        if resultado['removed']:
+            partes.append(f"{len(resultado['removed'])} eliminado(s): " +
+                           ", ".join(f"{nombre} ({motivo})" for _id, nombre, motivo in resultado['removed']))
+        if resultado['skipped']:
+            partes.append(f"{len(resultado['skipped'])} omitido(s), revisar: " +
+                           ", ".join(f"{fname} ({motivo})" for fname, motivo in resultado['skipped']))
+        if not partes:
+            messages.info(request, "Cumpleaños actualizados: no hay cambios.")
+        else:
+            nivel = messages.warning if resultado['skipped'] else messages.success
+            nivel(request, "Cumpleaños actualizados — " + " | ".join(partes))
+
+    return redirect('recognition_list_admin')
+
+
+@login_required
 def check_priority_announcement(request):
     """Busca el comunicado prioritario de la última semana y garantiza devolver una imagen."""
     user_groups = request.user.groups.all()

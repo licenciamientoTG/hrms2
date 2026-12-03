@@ -6,6 +6,24 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+
+def _es_categoria_cumpleanos(recognition):
+    cat = getattr(recognition, "category", None)
+    return bool(cat and (cat.title or "").strip().upper() == "CUMPLEAÑOS")
+
+
+def _destinatario_de_cumpleanos_ya_no_existe(recognition):
+    """
+    True si ya no se debe publicar: sin destinatario (su User fue borrado al
+    desactivar al empleado) o el empleado vinculado ya no está activo.
+    """
+    user = recognition.recipients.first()
+    if not user:
+        return True
+    emp = getattr(user, "employee", None)
+    return bool(emp and not emp.is_active)
+
+
 def publish_recognition_if_due(recognition):
     """
     Si publish_at es None o ya pasó:
@@ -30,6 +48,11 @@ def publish_recognition_if_due(recognition):
     with transaction.atomic():
         # Bloqueo para concurrencia
         r = type(recognition).objects.select_for_update().get(pk=recognition.pk)
+
+        # --- 0. CUMPLEAÑOS: cancelar en vez de publicar si el empleado ya no está activo ---
+        if r.published_at is None and _es_categoria_cumpleanos(r) and _destinatario_de_cumpleanos_ya_no_existe(r):
+            r.delete()
+            return False, None
 
         # --- 1. PUBLICAR ---
         if r.published_at is None:
