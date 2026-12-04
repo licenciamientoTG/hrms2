@@ -2901,6 +2901,300 @@ def desglose_bonos(request):
     })
 
 
+@login_required
+def exportar_detalle_estacion_excel(request):
+    """Descarga el Excel de 'Detalle de Incentivos' por estación — una hoja
+    por zona (catálogo stations.Station), con el desglose de cada
+    colaborador en el mismo layout que entrega nómina."""
+    from datetime import date, timedelta
+    from collections import defaultdict
+    import openpyxl
+    from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
+    from django.http import HttpResponse
+    from django.db.models import Count, Sum, Q
+    from apps.incentives.constants import STATION_TEAMS, EXCEL_ORDER_LOOKUP
+    from stations.models import Station
+
+    rol = _get_rol_incentivos(request.user)
+    if rol not in ('admin', 'operaciones'):
+        return redirect('incentives_dashboard')
+
+    today = date.today()
+    semana_str = request.GET.get('semana')
+    if semana_str:
+        try:
+            week_start = date.fromisoformat(semana_str)
+        except ValueError:
+            week_start = today - timedelta(days=today.weekday())
+    else:
+        week_start = today - timedelta(days=today.weekday())
+    week_end = week_start + timedelta(days=6)
+    semana_num = week_start.isocalendar()[1]
+
+    cfg = ConfiguracionIncentivos.get()
+
+    # Mismo universo de empleados que el panel admin / desglose de bonos.
+    inactivos_con_registro = set(
+        IncentivoRegistro.objects
+        .filter(fecha__range=(week_start, week_end), employee__is_active=False,
+                employee__team__in=STATION_TEAMS.keys())
+        .values_list('employee_id', flat=True)
+    )
+    employees = _filtrar_empleados_por_semana(
+        _deduplicar_por_tsa(list(
+            Employee.objects
+            .filter(team__in=STATION_TEAMS.keys())
+            .exclude(job_position__title__in=PUESTOS_EXCLUIDOS_INCENTIVOS)
+            .filter(Q(is_active=True) | Q(id__in=inactivos_con_registro))
+            .select_related('job_position')
+            .only('id', 'team', 'curp', 'company', 'seniority_raw', 'is_active',
+                  'job_position__title', 'first_name', 'last_name', 'employee_number')
+            .order_by('last_name', 'first_name')
+        )),
+        week_end,
+        inactivos_con_registro,
+    )
+    emp_ids = [emp.id for emp in employees]
+
+    registros = (
+        IncentivoRegistro.objects
+        .filter(employee_id__in=emp_ids, fecha__range=(week_start, week_end))
+        .values('employee_id', 'tipo')
+        .annotate(count=Count('id'), suma_monto=Sum('monto'))
+    )
+
+    def _fila_vacia():
+        return {'Diesel': 0, 'Encargado': 0, 'Venta': 0, 'Mistery': 0,
+                'ECV': 0, 'Auditoria': 0, 'Rotacion': 0, 'total': 0}
+
+    emp_totales = defaultdict(_fila_vacia)
+    emp_tiene_mistery = set()
+
+    for r in registros:
+        emp_id = r['employee_id']
+        tipo = r['tipo']
+        count = r['count'] or 0
+        suma = int(r['suma_monto'] or 0)
+
+        if tipo == 'Diesel':
+            monto = count * cfg.diesel_por_dia
+            campo = 'Diesel'
+        elif tipo == 'Encargado':
+            monto = (cfg.encargado_primer_dia + (count - 1) * cfg.encargado_incremento) if count > 0 else 0
+            campo = 'Encargado'
+        elif tipo == 'Venta':
+            monto = suma
+            campo = 'Venta'
+        elif tipo == 'Mistery':
+            monto = suma
+            campo = 'Mistery'
+            emp_tiene_mistery.add(emp_id)
+        elif tipo == 'ECV':
+            monto = suma
+            campo = 'ECV'
+        elif tipo in ('Auditoría', 'Auditoria'):
+            monto = suma
+            campo = 'Auditoria'
+        elif tipo in ('Rotación', 'Rotacion'):
+            monto = suma
+            campo = 'Rotacion'
+        else:
+            monto = 0
+            campo = None
+
+        if campo:
+            emp_totales[emp_id][campo] += monto
+        emp_totales[emp_id]['total'] += monto
+
+    # Bono ECV de gerente/subgerente — no se guarda en IncentivoRegistro,
+    # se calcula al vuelo igual que en desglose_bonos.
+    station_gerente_emp = {}
+    station_subgerente_emps = defaultdict(list)
+    for emp in employees:
+        team_key = emp.team.strip()
+        if team_key not in STATION_TEAMS:
+            continue
+        titulo = (emp.job_position.title if emp.job_position else '').lower()
+        if 'gerente de estaci' in titulo and 'subgerente' not in titulo:
+            station_gerente_emp[team_key] = emp
+        elif 'subgerente de estaci' in titulo:
+            station_subgerente_emps[team_key].append(emp)
+
+    ecv_resultado = _calcular_ecv_semana(week_start)
+    for team_key in STATION_TEAMS:
+        est = ecv_resultado.get(team_key)
+        if not est:
+            continue
+        gerente_emp = station_gerente_emp.get(team_key)
+        monto_g = int(est.get('bono_gerente') or 0)
+        if gerente_emp and monto_g:
+            emp_totales[gerente_emp.id]['ECV'] += monto_g
+            emp_totales[gerente_emp.id]['total'] += monto_g
+        monto_sg = int(est.get('bono_subgerente') or 0)
+        if monto_sg:
+            for sub_emp in station_subgerente_emps.get(team_key, []):
+                emp_totales[sub_emp.id]['ECV'] += monto_sg
+                emp_totales[sub_emp.id]['total'] += monto_sg
+
+    # Desglose por empleado, con Mistery descompuesto en marcador/pago/descuento:
+    # - "Mistery" (marcador de texto) solo si fue el evaluado (monto == mistery_monto_evaluado).
+    # - "Bono Mystery" es el monto ya guardado (0, mistery_monto o mistery_monto_evaluado).
+    # - "Descuentos" solo aplica si tiene registro de Mistery y NO es el evaluado:
+    #   mistery_monto - monto (0 si se pagó completo, mistery_monto si se redujo a 0 por falta).
+    station_employees = defaultdict(list)
+    for emp in employees:
+        team_key = emp.team.strip()
+        if team_key not in STATION_TEAMS:
+            continue
+        t = emp_totales[emp.id]
+        if emp.id in emp_tiene_mistery:
+            if t['Mistery'] == cfg.mistery_monto_evaluado:
+                mistery_marker = 'Mistery'
+                descuento = 0
+            else:
+                mistery_marker = ''
+                descuento = max(0, cfg.mistery_monto - t['Mistery'])
+        else:
+            mistery_marker = ''
+            descuento = 0
+        station_employees[team_key].append({
+            'numero':        emp.employee_number,
+            'nombre':        f"{emp.last_name} {emp.first_name}".strip(),
+            'diesel':        t['Diesel'],
+            'encargado':     t['Encargado'],
+            'mistery_marker': mistery_marker,
+            'ecv':           t['ECV'],
+            'rotacion':      t['Rotacion'],
+            'auditoria':     t['Auditoria'],
+            'venta':         t['Venta'],
+            'bono_mystery':  t['Mistery'],
+            'descuento':     descuento,
+            'total':         t['total'],
+        })
+
+    # Estaciones agrupadas por zona, usando el catálogo Station.
+    station_info = {s.team_key: s for s in Station.objects.all()}
+    por_zona = defaultdict(list)
+    for team_key in STATION_TEAMS:
+        st = station_info.get(team_key)
+        zona = st.zona if st and st.zona else 'Sin zona'
+        por_zona[zona].append(team_key)
+    for team_keys in por_zona.values():
+        team_keys.sort(key=lambda tk: EXCEL_ORDER_LOOKUP.get(tk, (9999, tk))[0])
+
+    # ---------- Construcción del Excel ----------
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+
+    MONEY_FMT = '#,##0.00'
+    thin_black = Side(style='thin', color='000000')
+    border_black = Border(left=thin_black, right=thin_black, top=thin_black, bottom=thin_black)
+    bold = Font(bold=True)
+    title_font = Font(bold=True, size=14)
+    header_font = Font(bold=True, color='FFFFFF')
+    header_fill = PatternFill('solid', fgColor='002060')
+    station_fill = PatternFill('solid', fgColor='D9E1F2')
+    total_fill = PatternFill('solid', fgColor='FFF2CC')
+    center = Alignment(horizontal='center', vertical='center')
+    right = Alignment(horizontal='right', vertical='center')
+
+    COLUMNAS = [
+        ('No', None), ('Personal', None),
+        ('Bono Diesel', 610), ('Bono Encargado', 609), ('Mistery', None),
+        ('ECV Gerentes', 33), ('Bono Rotacion', 613), ('Bono Auditoria', 614),
+        ('Bono Inventario', None), ('Bono Venta Gasolina', 607),
+        ('Bono Mystery', 608), ('Descuentos', 616),
+        ('Total por Colaborador', None),
+    ]
+    N_COLS = len(COLUMNAS)
+    COL_MISTERY_MARCADOR = 5
+    COL_INVENTARIO = 9
+
+    for zona in sorted(por_zona.keys()):
+        team_keys = por_zona[zona]
+        ws = wb.create_sheet(title=zona[:31])
+
+        razones = []
+        for tk in team_keys:
+            st = station_info.get(tk)
+            if st and st.razon_social and st.razon_social not in razones:
+                razones.append(st.razon_social)
+
+        ws.cell(row=1, column=1, value='Detalle de Incentivos').font = title_font
+        ws.cell(row=2, column=1, value=f'Periodo {semana_num}').font = bold
+        ws.cell(row=3, column=1, value=' / '.join(razones)).font = bold
+
+        header_row = 5
+        for col, (label, _codigo) in enumerate(COLUMNAS, start=1):
+            c = ws.cell(row=header_row, column=col, value=label)
+            c.font = header_font
+            c.fill = header_fill
+            c.alignment = center
+        code_row = header_row + 1
+        for col, (_label, codigo) in enumerate(COLUMNAS, start=1):
+            if codigo:
+                ws.cell(row=code_row, column=col, value=codigo).alignment = center
+
+        row = code_row + 1
+        totales_zona = defaultdict(int)
+
+        for tk in team_keys:
+            st = station_info.get(tk)
+            nombre_estacion = st.nombre if st else STATION_TEAMS.get(tk, tk)
+            numero = st.numero_estacion if st else tk
+            cell = ws.cell(row=row, column=1, value=f"{numero}  {nombre_estacion}")
+            cell.font = bold
+            for col in range(1, N_COLS + 1):
+                ws.cell(row=row, column=col).fill = station_fill
+            row += 1
+
+            for emp in station_employees.get(tk, []):
+                ws.cell(row=row, column=1, value=emp['numero'])
+                ws.cell(row=row, column=2, value=emp['nombre'])
+                valores = [
+                    emp['diesel'], emp['encargado'], emp['mistery_marker'] or None,
+                    emp['ecv'], emp['rotacion'], emp['auditoria'],
+                    None,  # Bono Inventario — sin fuente de datos todavía
+                    emp['venta'], emp['bono_mystery'], emp['descuento'], emp['total'],
+                ]
+                for i, val in enumerate(valores):
+                    col = 3 + i
+                    c = ws.cell(row=row, column=col, value=val or None)
+                    if col == COL_MISTERY_MARCADOR:
+                        c.alignment = center
+                    else:
+                        c.number_format = MONEY_FMT
+                        c.alignment = right
+                        if col != COL_INVENTARIO:
+                            totales_zona[col] += (val or 0)
+                row += 1
+
+        ws.cell(row=row, column=1, value='Totales').font = bold
+        for col in range(3, N_COLS + 1):
+            if col in (COL_MISTERY_MARCADOR, COL_INVENTARIO):
+                continue
+            c = ws.cell(row=row, column=col, value=totales_zona.get(col) or None)
+            c.number_format = MONEY_FMT
+            c.font = bold
+            c.alignment = right
+            c.fill = total_fill
+
+        for r in range(header_row, row + 1):
+            for col in range(1, N_COLS + 1):
+                ws.cell(row=r, column=col).border = border_black
+
+        ws.column_dimensions['A'].width = 26
+        ws.column_dimensions['B'].width = 32
+        for col_idx in range(3, N_COLS + 1):
+            ws.column_dimensions[ws.cell(row=1, column=col_idx).column_letter].width = 16
+
+    filename = f"Detalle de Incentivos por Estacion - Periodo {semana_num} ({week_start.isoformat()}).xlsx"
+    response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    wb.save(response)
+    return response
+
+
 def _puede_configurar_incentivos(user):
     return (
         user.is_superuser

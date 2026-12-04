@@ -35,6 +35,7 @@ from .views import (
     exportar_ecv_excel,
     exportar_ecv_pdf,
     exportar_layout_incentivos,
+    exportar_detalle_estacion_excel,
 )
 
 urlpatterns = [
@@ -73,4 +74,5 @@ urlpatterns = [
     path('exportar-ecv/', exportar_ecv_excel, name='exportar_ecv_excel'),
     path('exportar-ecv-pdf/', exportar_ecv_pdf, name='exportar_ecv_pdf'),
     path('exportar-layout/', exportar_layout_incentivos, name='exportar_layout_incentivos'),
+    path('exportar-detalle-estacion/', exportar_detalle_estacion_excel, name='exportar_detalle_estacion_excel'),
 ]
