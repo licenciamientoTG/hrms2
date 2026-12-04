@@ -6,15 +6,21 @@
   .desglose-table { font-size: 12px; white-space: nowrap; border-collapse: collapse; width: 100%; }
   .desglose-table th, .desglose-table td { border: 1px solid #dee2e6; padding: 5px 10px; vertical-align: middle; }
   .desglose-table thead th { background: #1e40af; color: #fff; text-align: center; }
-  .desglose-table tbody tr:nth-child(odd)  { background-color: #dbeafe; }
-  .desglose-table tbody tr:nth-child(even) { background-color: #ffffff; }
-  .desglose-table tbody tr:hover           { background-color: #bfdbfe !important; }
+  .desglose-table tbody tr.estacion-row:nth-of-type(4n+1) { background-color: #dbeafe; }
+  .desglose-table tbody tr.estacion-row:nth-of-type(4n+3) { background-color: #ffffff; }
+  .desglose-table tbody tr.estacion-row:hover              { background-color: #bfdbfe !important; }
+  .desglose-table tbody tr.estacion-row.expanded           { background-color: #93c5fd !important; }
   .desglose-table tfoot td { font-weight: 700; background: #f1f5f9; border-top: 2px solid #6b7280; }
   .desglose-table .text-end { text-align: right; }
   .desglose-table .text-center { text-align: center; }
   .col-total { background: #e0f2fe !important; font-weight: 600; }
   tfoot .col-total { background: #bae6fd !important; }
-  .zero { color: #cbd5e1; }
+
+  .estacion-toggle-icon.rotated { transform: rotate(90deg); }
+  .estacion-detail-row td { background: #f8fafc; }
+  .estacion-detail-inner { white-space: normal; }
+  .estacion-emp-table { font-size: 12px; white-space: nowrap; }
+  .estacion-emp-table th { background: #e2e8f0; font-weight: 600; }
 </style>
 {% endblock %}
 
@@ -149,6 +155,7 @@
       <table class="desglose-table">
         <thead>
           <tr>
+            <th style="width:24px;" rowspan="2"></th>
             <th style="text-align:left; min-width:160px;" rowspan="2">ESTACIÓN</th>
             <th colspan="7" style="text-align:center; background:#1e40af;">BONOS ($)</th>
             <th style="min-width:100px; background:#1e40af !important; color:#fff;" class="col-total" rowspan="2">TOTAL $</th>
@@ -165,37 +172,83 @@
         </thead>
         <tbody>
           {% for row in rows %}
-          <tr>
+          <tr class="estacion-row" data-row-id="{{ forloop.counter }}" style="cursor:pointer;">
+            <td class="text-center">
+              <i class="fas fa-chevron-right estacion-toggle-icon" style="font-size:11px; color:#888; transition:transform .2s;"></i>
+            </td>
             <td>{{ row.nombre }}</td>
             <td class="text-end">
-              {% if row.diesel %}<span>${{ row.diesel|intcomma }}</span>{% else %}<span class="zero">—</span>{% endif %}
+              {% if row.diesel %}<span>${{ row.diesel|intcomma }}</span>{% endif %}
             </td>
             <td class="text-end">
-              {% if row.encargado %}<span>${{ row.encargado|intcomma }}</span>{% else %}<span class="zero">—</span>{% endif %}
+              {% if row.encargado %}<span>${{ row.encargado|intcomma }}</span>{% endif %}
             </td>
             <td class="text-end">
-              {% if row.venta %}<span>${{ row.venta|intcomma }}</span>{% else %}<span class="zero">—</span>{% endif %}
+              {% if row.venta %}<span>${{ row.venta|intcomma }}</span>{% endif %}
             </td>
             <td class="text-end">
-              {% if row.mistery %}<span>${{ row.mistery|intcomma }}</span>{% else %}<span class="zero">—</span>{% endif %}
+              {% if row.mistery %}<span>${{ row.mistery|intcomma }}</span>{% endif %}
             </td>
             <td class="text-end">
-              {% if row.ecv %}<span>${{ row.ecv|intcomma }}</span>{% else %}<span class="zero">—</span>{% endif %}
+              {% if row.ecv %}<span>${{ row.ecv|intcomma }}</span>{% endif %}
             </td>
             <td class="text-end">
-              {% if row.auditoria %}<span>${{ row.auditoria|intcomma }}</span>{% else %}<span class="zero">—</span>{% endif %}
+              {% if row.auditoria %}<span>${{ row.auditoria|intcomma }}</span>{% endif %}
             </td>
             <td class="text-end">
-              {% if row.rotacion %}<span>${{ row.rotacion|intcomma }}</span>{% else %}<span class="zero">—</span>{% endif %}
+              {% if row.rotacion %}<span>${{ row.rotacion|intcomma }}</span>{% endif %}
             </td>
             <td class="text-end col-total">
-              {% if row.total %}${{ row.total|intcomma }}{% else %}<span class="zero">—</span>{% endif %}
+              {% if row.total %}${{ row.total|intcomma }}{% endif %}
+            </td>
+          </tr>
+          <tr class="estacion-detail-row d-none" data-row-id="{{ forloop.counter }}">
+            <td colspan="9" class="p-0">
+              <div class="estacion-detail-inner px-2 py-2">
+                  {% if row.empleados %}
+                  <table class="table table-sm table-bordered mb-0 estacion-emp-table">
+                    <thead>
+                      <tr>
+                        <th>COLABORADOR</th>
+                        <th>PUESTO</th>
+                        <th class="text-end">DIESEL</th>
+                        <th class="text-end">ENCARGADO</th>
+                        <th class="text-end">VENTA</th>
+                        <th class="text-end">MISTERY</th>
+                        <th class="text-end">ECV</th>
+                        <th class="text-end">AUDITORÍA</th>
+                        <th class="text-end">ROTACIÓN</th>
+                        <th class="text-end">TOTAL</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {% for emp in row.empleados %}
+                      <tr>
+                        <td>{{ emp.nombre }}</td>
+                        <td class="text-muted">{{ emp.puesto }}</td>
+                        <td class="text-end">{% if emp.diesel %}${{ emp.diesel|intcomma }}{% endif %}</td>
+                        <td class="text-end">{% if emp.encargado %}${{ emp.encargado|intcomma }}{% endif %}</td>
+                        <td class="text-end">{% if emp.venta %}${{ emp.venta|intcomma }}{% endif %}</td>
+                        <td class="text-end">{% if emp.mistery %}${{ emp.mistery|intcomma }}{% endif %}</td>
+                        <td class="text-end">{% if emp.ecv %}${{ emp.ecv|intcomma }}{% endif %}</td>
+                        <td class="text-end">{% if emp.auditoria %}${{ emp.auditoria|intcomma }}{% endif %}</td>
+                        <td class="text-end">{% if emp.rotacion %}${{ emp.rotacion|intcomma }}{% endif %}</td>
+                        <td class="text-end fw-semibold">{% if emp.total %}${{ emp.total|intcomma }}{% endif %}</td>
+                      </tr>
+                      {% endfor %}
+                    </tbody>
+                  </table>
+                  {% else %}
+                  <p class="text-muted text-center mb-0 py-2">No hay colaboradores registrados en esta estación.</p>
+                  {% endif %}
+              </div>
             </td>
           </tr>
           {% endfor %}
         </tbody>
         <tfoot>
           <tr>
+            <td></td>
             <td>TOTAL</td>
             <td class="text-end">${{ totales.diesel|intcomma }}</td>
             <td class="text-end">${{ totales.encargado|intcomma }}</td>
@@ -244,6 +297,30 @@
   picker.addEventListener('change', function () {
     semanaAFechas(this.value);
     document.getElementById('form-desglose').submit();
+  });
+
+  // Acordeón: click en una estación despliega el detalle por colaborador
+  document.querySelectorAll('.estacion-row').forEach(function (row) {
+    row.addEventListener('click', function () {
+      const rowId = row.dataset.rowId;
+      const detailRow = document.querySelector('.estacion-detail-row[data-row-id="' + rowId + '"]');
+      if (!detailRow) return;
+      const icon = row.querySelector('.estacion-toggle-icon');
+      const isExpanded = row.classList.contains('expanded');
+
+      document.querySelectorAll('.estacion-row.expanded').forEach(function (other) {
+        if (other === row) return;
+        other.classList.remove('expanded');
+        const otherIcon = other.querySelector('.estacion-toggle-icon');
+        if (otherIcon) otherIcon.classList.remove('rotated');
+        const otherDetail = document.querySelector('.estacion-detail-row[data-row-id="' + other.dataset.rowId + '"]');
+        if (otherDetail) otherDetail.classList.add('d-none');
+      });
+
+      row.classList.toggle('expanded', !isExpanded);
+      detailRow.classList.toggle('d-none', isExpanded);
+      if (icon) icon.classList.toggle('rotated', !isExpanded);
+    });
   });
 })();
 </script>
