@@ -55,6 +55,7 @@ INSTALLED_APPS = [
     'django.contrib.humanize',
     "authapp",
     "departments",
+    "stations",
     "apps.users",
     "apps.news",
     "apps.recognitions",

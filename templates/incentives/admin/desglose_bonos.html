@@ -57,6 +57,9 @@
       <a href="?reset=1" class="btn btn-outline-secondary btn-sm">
         <i class="fas fa-calendar-day me-1"></i>Semana actual
       </a>
+      <a href="{% url 'exportar_detalle_estacion_excel' %}?semana={{ fecha_ini|date:'Y-m-d' }}" class="btn btn-outline-primary btn-sm" title="Descargar Detalle de Incentivos por Estación (Excel)">
+        <i class="fas fa-file-excel me-1"></i>Detalle por Estación
+      </a>
       <div class="ms-auto">
         {% if mostrar_sin_datos %}
         <a href="?fecha_ini={{ fecha_ini|date:'Y-m-d' }}&fecha_fin={{ fecha_fin|date:'Y-m-d' }}" class="btn btn-outline-secondary btn-sm">
