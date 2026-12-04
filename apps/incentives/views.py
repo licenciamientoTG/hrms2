@@ -547,6 +547,16 @@ def incentives_dashboard_admin(request):
         elif r['tipo'] in ('Venta', 'Mistery'):
             presupuesto_global += int(r['suma_monto'] or 0)
 
+    # ECV (bono de gerente/subgerente) no se guarda en IncentivoRegistro, se calcula al vuelo
+    ecv_resultado = _calcular_ecv_semana(week_start)
+    for team_key, data in teams.items():
+        est = ecv_resultado.get(team_key)
+        if not est:
+            continue
+        if data['gerente']:
+            presupuesto_global += int(est.get('bono_gerente') or 0)
+        presupuesto_global += int(est.get('bono_subgerente') or 0) * len(data['subgerentes'])
+
     estaciones_con_captura = sum(
         1 for item in dept_data
         if any(getattr(emp, 'incentivo_count', 0) > 0 for emp in item['employees'])
@@ -2717,13 +2727,29 @@ def desglose_bonos(request):
             .filter(team__in=STATION_TEAMS.keys())
             .exclude(job_position__title__in=PUESTOS_EXCLUIDOS_INCENTIVOS)
             .filter(Q(is_active=True) | Q(id__in=inactivos_con_registro))
-            .only('id', 'team', 'curp', 'company', 'seniority_raw', 'is_active')
+            .select_related('job_position')
+            .only('id', 'team', 'curp', 'company', 'seniority_raw', 'is_active',
+                  'job_position__title', 'first_name', 'last_name', 'employee_number')
+            .order_by('last_name', 'first_name')
         )),
         fecha_fin,
         inactivos_con_registro,
     )
     emp_ids = [emp.id for emp in employees]
     emp_team_map = {emp.id: emp.team.strip() for emp in employees}
+
+    # Gerente/subgerente activos por estación, para el bono ECV (no se guarda en IncentivoRegistro)
+    station_gerente_emp = {}
+    station_subgerente_emps = defaultdict(list)
+    for emp in employees:
+        team_key = emp.team.strip()
+        if team_key not in STATION_TEAMS:
+            continue
+        titulo = (emp.job_position.title if emp.job_position else '').lower()
+        if 'gerente de estaci' in titulo and 'subgerente' not in titulo:
+            station_gerente_emp[team_key] = emp
+        elif 'subgerente de estaci' in titulo:
+            station_subgerente_emps[team_key].append(emp)
 
     registros = (
         IncentivoRegistro.objects
@@ -2732,16 +2758,20 @@ def desglose_bonos(request):
         .annotate(count=Count('id'), suma_monto=Sum('monto'))
     )
 
-    # Acumular por estación
-    TIPOS_CON_MONTO = {'Diesel', 'Encargado', 'Venta', 'Mistery', 'ECV', 'Auditoría', 'Auditoria', 'Rotación', 'Rotacion'}
-    station_totales = defaultdict(lambda: {
-        'Diesel': 0, 'Encargado': 0, 'Venta': 0, 'Mistery': 0,
-        'ECV': 0, 'Auditoria': 0, 'Rotacion': 0,
-        'total': 0,
-    })
+    # Acumular por estación y por empleado
+    def _fila_vacia():
+        return {
+            'Diesel': 0, 'Encargado': 0, 'Venta': 0, 'Mistery': 0,
+            'ECV': 0, 'Auditoria': 0, 'Rotacion': 0,
+            'total': 0,
+        }
+
+    station_totales = defaultdict(_fila_vacia)
+    emp_totales = defaultdict(_fila_vacia)
 
     for r in registros:
-        team_key = emp_team_map.get(r['employee_id'], '').strip()
+        emp_id = r['employee_id']
+        team_key = emp_team_map.get(emp_id, '').strip()
         if not team_key or team_key not in STATION_TEAMS:
             continue
         tipo = r['tipo']
@@ -2750,29 +2780,75 @@ def desglose_bonos(request):
 
         if tipo == 'Diesel':
             monto = count * cfg.diesel_por_dia
-            station_totales[team_key]['Diesel'] += monto
+            campo = 'Diesel'
         elif tipo == 'Encargado':
             monto = (cfg.encargado_primer_dia + (count - 1) * cfg.encargado_incremento) if count > 0 else 0
-            station_totales[team_key]['Encargado'] += monto
+            campo = 'Encargado'
         elif tipo == 'Venta':
             monto = suma
-            station_totales[team_key]['Venta'] += monto
+            campo = 'Venta'
         elif tipo == 'Mistery':
             monto = suma
-            station_totales[team_key]['Mistery'] += monto
+            campo = 'Mistery'
         elif tipo == 'ECV':
             monto = suma
-            station_totales[team_key]['ECV'] += monto
+            campo = 'ECV'
         elif tipo in ('Auditoría', 'Auditoria'):
             monto = suma
-            station_totales[team_key]['Auditoria'] += monto
+            campo = 'Auditoria'
         elif tipo in ('Rotación', 'Rotacion'):
             monto = suma
-            station_totales[team_key]['Rotacion'] += monto
+            campo = 'Rotacion'
         else:
             monto = 0
+            campo = None
 
+        if campo:
+            station_totales[team_key][campo] += monto
+            emp_totales[emp_id][campo] += monto
         station_totales[team_key]['total'] += monto
+        emp_totales[emp_id]['total'] += monto
+
+    # ECV (bono de gerente/subgerente) no se guarda en IncentivoRegistro, se calcula al vuelo
+    ecv_resultado = _calcular_ecv_semana(fecha_ini)
+    for team_key in STATION_TEAMS:
+        est = ecv_resultado.get(team_key)
+        if not est:
+            continue
+        gerente_emp = station_gerente_emp.get(team_key)
+        monto_g = int(est.get('bono_gerente') or 0)
+        if gerente_emp and monto_g:
+            station_totales[team_key]['ECV'] += monto_g
+            station_totales[team_key]['total'] += monto_g
+            emp_totales[gerente_emp.id]['ECV'] += monto_g
+            emp_totales[gerente_emp.id]['total'] += monto_g
+        monto_sg = int(est.get('bono_subgerente') or 0)
+        if monto_sg:
+            for sub_emp in station_subgerente_emps.get(team_key, []):
+                station_totales[team_key]['ECV'] += monto_sg
+                station_totales[team_key]['total'] += monto_sg
+                emp_totales[sub_emp.id]['ECV'] += monto_sg
+                emp_totales[sub_emp.id]['total'] += monto_sg
+
+    # Empleados agrupados por estación, con su desglose individual
+    station_employees = defaultdict(list)
+    for emp in employees:
+        team_key = emp.team.strip()
+        if team_key not in STATION_TEAMS:
+            continue
+        t = emp_totales[emp.id]
+        station_employees[team_key].append({
+            'nombre':    f"{emp.last_name} {emp.first_name}".strip(),
+            'puesto':    emp.job_position.title if emp.job_position else '-',
+            'diesel':    t['Diesel'],
+            'encargado': t['Encargado'],
+            'venta':     t['Venta'],
+            'mistery':   t['Mistery'],
+            'ecv':       t['ECV'],
+            'auditoria': t['Auditoria'],
+            'rotacion':  t['Rotacion'],
+            'total':     t['total'],
+        })
 
     # Construir filas ordenadas
     rows = []
@@ -2789,6 +2865,7 @@ def desglose_bonos(request):
             'auditoria': t['Auditoria'],
             'rotacion':  t['Rotacion'],
             'total':     t['total'],
+            'empleados': station_employees.get(team_key, []),
         })
 
     rows.sort(key=lambda x: EXCEL_ORDER_LOOKUP.get(x['team_key'], (9999, x['team_key']))[0])
