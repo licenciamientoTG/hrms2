@@ -9,6 +9,10 @@ class Station(models.Model):
     jefe_zona = models.CharField(max_length=100, blank=True, verbose_name='Jefe de zona')
     responsable = models.CharField(max_length=100, blank=True, verbose_name='Responsable')
     razon_social = models.CharField(max_length=150, blank=True, verbose_name='Razón social')
+    es_bajio = models.BooleanField(default=False, verbose_name='Es Bajío')
+    aplica_bono_diesel = models.BooleanField(
+        default=False, verbose_name='Aplica bono de Venta Diésel (Categoría B)',
+    )
 
     class Meta:
         verbose_name = 'Estación'

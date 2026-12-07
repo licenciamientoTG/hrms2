@@ -19,7 +19,7 @@
       </a>
       {% if delta != 0 %}
       <a href="?reset=1" class="btn btn-primary btn-sm px-3 fw-semibold shadow-sm">
-        <i class="fas fa-calendar-day me-1"></i>Semana actual
+        <i class="fas fa-calendar-day me-1"></i>Ir a semana actual
       </a>
       {% else %}
       <span class="btn btn-sm px-3 fw-semibold" style="background:#e8f4fd; color:#0d6efd; border:2px solid #0d6efd; cursor:default;">
@@ -82,9 +82,14 @@
         <span style="display:inline-block; margin-top:4px; background:#fff3cd; border:1px solid #ffc107; border-radius:5px; padding:2px 10px; font-size:13px; font-weight:600; color:#856404;">
           <i class="fas fa-calendar-week" style="margin-right:5px;"></i>Semana {{ week_start|date:"W" }} — del {{ week_start|date:"d/m/Y" }} al {{ week_end|date:"d/m/Y" }}
         </span>
+        {% if week_start == semana_a_revisar %}
+        <span style="display:inline-block; margin-top:4px; margin-left:6px; background:#d1e7dd; border:1px solid #198754; border-radius:5px; padding:2px 10px; font-size:13px; font-weight:600; color:#0f5132;">
+          <i class="fas fa-check-circle" style="margin-right:5px;"></i>Semana a revisar
+        </span>
+        {% endif %}
       </div>
       <div class="d-flex align-items-center gap-2">
-        {% if not es_solo_lectura and not periodo_cerrado %}
+        {% if not es_solo_lectura and not periodo_cerrado and week_start == semana_a_revisar %}
         <button id="btn-capturar-faltantes-f8" class="btn btn-outline-primary btn-sm" type="button"
                 title="Capturar faltantes ahora de F8 FALTANTES (Respuestas)">
           <i class="fas fa-cloud-download-alt"></i>
@@ -139,7 +144,7 @@
               {% endif %}
             </td>
           </tr>
-          <tr class="incentives-detail-row d-none" data-dept-id="{{ forloop.counter }}" data-team-key="{{ item.team_key }}">
+          <tr class="incentives-detail-row d-none" data-dept-id="{{ forloop.counter }}" data-team-key="{{ item.team_key }}" data-razon-social="{{ item.razon_social }}">
             <td colspan="6" class="p-0">
               <div class="incentives-detail-container px-3 py-2">
 
@@ -259,6 +264,29 @@
         <a href="{% url 'exportar_layout_incentivos' %}?semana={{ week_start|date:'Y-m-d' }}" id="btn-descargar-layout-incentivos" class="btn btn-outline-primary btn-sm">
           <i class="fas fa-file-excel me-1"></i>Descargar Layout
         </a>
+      </div>
+    </div>
+  </div>
+</div>
+
+{# ── Modal selección de razón social al descargar layout ── #}
+<div class="modal fade" id="modal-razon-social" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header py-2 bg-light">
+        <h6 class="modal-title fw-semibold">
+          <i class="fas fa-building me-2 text-primary"></i>Selecciona la razón social a descargar
+        </h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div id="razon-social-opciones"></div>
+      </div>
+      <div class="modal-footer py-2">
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>
+        <button type="button" id="btn-confirmar-razon-social" class="btn btn-primary btn-sm">
+          <i class="fas fa-file-excel me-1"></i>Descargar
+        </button>
       </div>
     </div>
   </div>

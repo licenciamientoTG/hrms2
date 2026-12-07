@@ -6,7 +6,7 @@ from django.views.decorators.http import require_POST
 from django.contrib.auth.decorators import login_required, user_passes_test
 from departments.models import Department
 from apps.employee.models import Employee
-from apps.incentives.constants import STATION_TEAMS, DIESEL_TEAM_KEYS
+from apps.incentives.constants import STATION_TEAMS
 from apps.incentives.models import IncentivoRegistro, ComentarioSemana, SemanaCerrada, PresupuestoVenta, PresupuestoVentaSemanal, ConfiguracionIncentivos, CategoriaECV, IndicadorECV, PrenominaUpload, PrenominaRegistro, IncidenciaRegistro, IncidenciaUpload, IndicadorVentaSemanal, FaltanteEstacionSemanal
 from apps.incentives.sheets_service import leer_ventas_praxedis_colosio, SHEETS_TEAM_KEYS
 
@@ -172,7 +172,7 @@ def _calcular_incidencias_semana(week_start):
     from datetime import timedelta
     from decimal import Decimal
     from django.db.models import Count as _Count
-    from apps.incentives.constants import STATION_TEAMS, DIESEL_TEAM_KEYS
+    from apps.incentives.constants import STATION_TEAMS
 
     # El ECV de la semana N usa el upload de la semana anterior (N-1):
     # las incidencias se reportan el lunes siguiente al cierre de semana,
@@ -206,9 +206,10 @@ def _calcular_incidencias_semana(week_start):
             return Decimal('0.8')
         return Decimal('0.0')
 
+    diesel_keys = _diesel_team_keys()
     estaciones = {}
     for team_key in STATION_TEAMS:
-        cat = 'B' if team_key in DIESEL_TEAM_KEYS else 'A'
+        cat = 'B' if team_key in diesel_keys else 'A'
         ind = indicadores.get(cat)
         if ind is None:
             continue
@@ -423,7 +424,7 @@ def incentives_dashboard_admin(request):
     TIPOS = ['Diesel', 'Encargado', 'Venta', 'Mistery']
     # TODO: agregar cuando estén listos: 'Auditoría', 'Rotación', 'Inventario', 'Otros'
     TIPOS_MANAGER = ['ECV']
-    from apps.incentives.constants import EXCEL_ORDER_LOOKUP, RESPONSABLE_POR_ESTACION
+    from apps.incentives.constants import EXCEL_ORDER_LOOKUP
 
     teams = {
         team_key: {'display': display_name, 'employees': [], 'gerente': None, 'subgerentes': [], 'jefe_zona': None}
@@ -508,6 +509,10 @@ def incentives_dashboard_admin(request):
             if teams[team_key]['jefe_zona'] is None:
                 teams[team_key]['jefe_zona'] = _resolver_jefe_zona(emp)
 
+    from stations.models import Station
+    razon_social_por_team = dict(Station.objects.values_list('team_key', 'razon_social'))
+    responsable_por_team = dict(Station.objects.values_list('team_key', 'responsable'))
+
     dept_data = sorted(
         [
             {
@@ -515,12 +520,13 @@ def incentives_dashboard_admin(request):
                 'gerente': data['gerente'],
                 'subgerentes': data['subgerentes'],
                 'jefe_zona': data['jefe_zona'],
-                'responsable': RESPONSABLE_POR_ESTACION.get(tk),
+                'responsable': responsable_por_team.get(tk),
                 'employees': data['employees'],
                 'tiene_captura': any(getattr(emp, 'incentivo_count', 0) > 0 for emp in data['employees']),
                 'team_key': tk,
                 '_tk': tk,
                 'excel_no': EXCEL_ORDER_LOOKUP.get(tk, (9999, ''))[1],
+                'razon_social': razon_social_por_team.get(tk, ''),
             }
             for tk, data in teams.items()
         ],
@@ -572,6 +578,7 @@ def incentives_dashboard_admin(request):
         'dept_data': dept_data,
         'week_start': week_start,
         'week_end': week_end,
+        'semana_a_revisar': today - timedelta(days=today.weekday()) - timedelta(weeks=1),
         'today': today,
         'delta': delta,
         'days': days,
@@ -583,7 +590,7 @@ def incentives_dashboard_admin(request):
         'total_estaciones': total_estaciones,
         'cfg': cfg,
         'semanas_con_prenomina_json': semanas_con_prenomina_json,
-        'diesel_team_keys_json': json.dumps(list(DIESEL_TEAM_KEYS)),
+        'diesel_team_keys_json': json.dumps(list(_diesel_team_keys())),
         'es_solo_lectura': es_solo_lectura,
         'es_operaciones': es_operaciones,
     })
@@ -613,7 +620,8 @@ def incentives_dashboard_zona(request):
     TIPOS = ['Diesel', 'Encargado', 'Venta', 'Mistery']
     # TODO: agregar cuando estén listos: 'Auditoría', 'Rotación', 'Inventario', 'Otros'
     TIPOS_MANAGER = ['ECV']
-    from apps.incentives.constants import EXCEL_ORDER_LOOKUP, RESPONSABLE_POR_ESTACION
+    from apps.incentives.constants import EXCEL_ORDER_LOOKUP
+    from stations.models import Station
 
     try:
         jefe = Employee.objects.select_related('job_position').get(user=request.user)
@@ -670,13 +678,15 @@ def incentives_dashboard_zona(request):
         elif 'subgerente de estaci' in titulo:
             teams[team_key]['subgerentes'].append(f"{emp.first_name} {emp.last_name}".strip())
 
+    responsable_por_team = dict(Station.objects.values_list('team_key', 'responsable'))
+
     dept_data = sorted(
         [
             {
                 'team': data['display'],
                 'gerente': data['gerente'],
                 'subgerentes': data['subgerentes'],
-                'responsable': RESPONSABLE_POR_ESTACION.get(tk),
+                'responsable': responsable_por_team.get(tk),
                 'employees': data['employees'],
                 'tiene_captura': any(getattr(emp, 'incentivo_count', 0) > 0 for emp in data['employees']),
                 'team_key': tk,
@@ -694,6 +704,7 @@ def incentives_dashboard_zona(request):
         'dept_data': dept_data,
         'week_start': week_start,
         'week_end': week_end,
+        'semana_a_revisar': today - timedelta(days=today.weekday()) - timedelta(weeks=1),
         'today': today,
         'delta': delta,
         'days': days,
@@ -701,7 +712,7 @@ def incentives_dashboard_zona(request):
         'tipos_manager': json.dumps(TIPOS_MANAGER),
         'periodo_cerrado': periodo_cerrado,
         'cfg': ConfiguracionIncentivos.get(),
-        'diesel_team_keys_json': json.dumps(list(DIESEL_TEAM_KEYS)),
+        'diesel_team_keys_json': json.dumps(list(_diesel_team_keys())),
     })
 
 
@@ -747,7 +758,7 @@ def incentives_dashboard_manager(request):
             week_end,
             inactivos_con_registro,
         )
-        tiene_diesel = team_key in DIESEL_TEAM_KEYS
+        tiene_diesel = team_key in _diesel_team_keys()
         titulo_emp = (gerente_emp.job_position.title if gerente_emp.job_position else '').lower()
         es_subgerente_manager = 'subgerente' in titulo_emp
     except Employee.DoesNotExist:
@@ -766,6 +777,7 @@ def incentives_dashboard_manager(request):
     return render(request, 'incentives/manager/incentives_dashboard_manager.html', {
         'week_start': week_start,
         'week_end': week_end,
+        'semana_a_revisar': today - timedelta(days=today.weekday()) - timedelta(weeks=1),
         'today': today,
         'delta': delta,
         'days': days,
@@ -802,7 +814,7 @@ def incentives_dashboard_user(request):
 
     try:
         emp = Employee.objects.get(user=request.user)
-        tiene_diesel = emp.team in DIESEL_TEAM_KEYS
+        tiene_diesel = emp.team in _diesel_team_keys()
         diesel_fechas = set(
             IncentivoRegistro.objects.filter(
                 employee=emp,
@@ -1308,6 +1320,7 @@ def guardar_prenomina(request):
             for r in upload.registros.values('numero', 'dias_vacaciones', 'dias_incapacidad', 'dias_falta')
         }
         cfg = ConfiguracionIncentivos.get()
+        bajio_keys = _bajio_team_keys()
         emp_numbers = {
             e['id']: e['employee_number']
             for e in Employee.objects.values('id', 'employee_number')
@@ -1332,7 +1345,7 @@ def guardar_prenomina(request):
         venta_regs = IncentivoRegistro.objects.filter(tipo='Venta', fecha=semana)
         for reg in venta_regs:
             emp_num, team_key, seniority_raw = emp_data.get(reg.employee_id, ('', '', ''))
-            monto_base = _calcular_monto_venta(team_key, seniority_raw, cfg)
+            monto_base = _calcular_monto_venta(team_key, seniority_raw, cfg, bajio_keys)
             if monto_base is None:
                 continue
             monto = _monto_proporcional_prenomina(emp_num, prenomina_lookup, monto_base)
@@ -1745,7 +1758,7 @@ def toggle_incentivo(request):
     cfg = ConfiguracionIncentivos.get()
 
     # Estaciones sin bomba de Diesel no pueden registrar ese incentivo
-    if tipo == 'Diesel' and emp.team not in DIESEL_TEAM_KEYS:
+    if tipo == 'Diesel' and emp.team not in _diesel_team_keys():
         return JsonResponse(
             {'ok': False, 'error': 'Esta estación no tiene bono de Diesel'},
             status=400,
@@ -1993,7 +2006,19 @@ def guardar_comentario(request):
     return JsonResponse({'ok': True})
 
 
-def _calcular_monto_venta(team_key, seniority_raw, cfg=None):
+def _bajio_team_keys():
+    """Team keys de estaciones del Bajío, según el catálogo stations.Station."""
+    from stations.models import Station
+    return set(Station.objects.filter(es_bajio=True).values_list('team_key', flat=True))
+
+
+def _diesel_team_keys():
+    """Team keys de estaciones Categoría B (aplica bono de Venta Diésel), según stations.Station."""
+    from stations.models import Station
+    return set(Station.objects.filter(aplica_bono_diesel=True).values_list('team_key', flat=True))
+
+
+def _calcular_monto_venta(team_key, seniority_raw, cfg=None, bajio_keys=None):
     """Devuelve el monto del bono de Venta para un empleado, o None si no aplica.
 
     Reglas (fechas fijas de negocio):
@@ -2003,10 +2028,11 @@ def _calcular_monto_venta(team_key, seniority_raw, cfg=None):
     - Resto, antigüedad ≥ 2020 → cfg.venta_monto_regular
     """
     from datetime import datetime, date as _date
-    from apps.incentives.constants import BAJIO_TEAM_KEYS
 
     if cfg is None:
         cfg = ConfiguracionIncentivos.get()
+    if bajio_keys is None:
+        bajio_keys = _bajio_team_keys()
 
     CUTOFF = _date(2026, 7, 8)
     seniority_date = None
@@ -2019,7 +2045,7 @@ def _calcular_monto_venta(team_key, seniority_raw, cfg=None):
     if seniority_date is not None and seniority_date >= CUTOFF:
         return None
 
-    if team_key in BAJIO_TEAM_KEYS:
+    if team_key in bajio_keys:
         return cfg.venta_monto_bajio
 
     if seniority_date is not None and seniority_date.year <= 2019:
@@ -2126,6 +2152,7 @@ def sync_venta_semana(request):
 
     meses = _meses_en_rango(week_start, week_end)
     cfg = ConfiguracionIncentivos.get()
+    bajio_keys = _bajio_team_keys()
     resultado = {}
 
     # Construir lookup de prenómina: employee_number → (dias_vacaciones, dias_incapacidad, dias_falta)
@@ -2175,7 +2202,7 @@ def sync_venta_semana(request):
                     if empleados:
                         if verde:
                             for emp in empleados:
-                                monto_base = _calcular_monto_venta(team_key, emp['seniority_raw'], cfg)
+                                monto_base = _calcular_monto_venta(team_key, emp['seniority_raw'], cfg, bajio_keys)
                                 if monto_base is None:
                                     IncentivoRegistro.objects.filter(employee_id=emp['id'], tipo='Venta', fecha=week_start).delete()
                                     continue
@@ -2227,7 +2254,7 @@ def sync_venta_semana(request):
                 if empleados:
                     if verde:
                         for emp in empleados:
-                            monto_base = _calcular_monto_venta(team_key, emp['seniority_raw'], cfg)
+                            monto_base = _calcular_monto_venta(team_key, emp['seniority_raw'], cfg, bajio_keys)
                             if monto_base is None:
                                 IncentivoRegistro.objects.filter(
                                     employee_id=emp['id'], tipo='Venta', fecha=week_start,
@@ -2302,7 +2329,7 @@ def sync_venta_semana(request):
 
             if verde:
                 for emp in empleados:
-                    monto_base = _calcular_monto_venta(team_key, emp['seniority_raw'], cfg)
+                    monto_base = _calcular_monto_venta(team_key, emp['seniority_raw'], cfg, bajio_keys)
                     if monto_base is None:
                         IncentivoRegistro.objects.filter(
                             employee_id=emp['id'],
@@ -3475,7 +3502,7 @@ def _calcular_ecv_semana(week_start):
     import math
     from datetime import timedelta
     from django.db import connections
-    from apps.incentives.constants import DIESEL_TEAM_KEYS, SG12_COD_TO_TEAM_KEY, CATEGORIA_BONO_ESTACION
+    from apps.incentives.constants import SG12_COD_TO_TEAM_KEY, CATEGORIA_BONO_ESTACION
 
     # Indicadores ECV agrupados por categoría
     inds_cat = {}
@@ -3533,10 +3560,11 @@ def _calcular_ecv_semana(week_start):
         'incidencia':   SimpleNamespace(ponderacion=_D('10'), umbral_minimo=_D('3'),   umbral_objetivo=_D('2'),   umbral_excelente=_D('0')),
     }
 
+    diesel_keys = _diesel_team_keys()
     resultado = {}
     for team_key in STATION_TEAMS:
         es_travel = (team_key == 'Travel Center')
-        cat = 'B' if (team_key in DIESEL_TEAM_KEYS or es_travel) else 'A'
+        cat = 'B' if (team_key in diesel_keys or es_travel) else 'A'
         inds = _TC_INDS if es_travel else inds_cat.get(cat, {})
         total_puntos = 0.0
         detalle = {}
@@ -4989,6 +5017,20 @@ def exportar_layout_incentivos(request):
     if estaciones_filtro:
         filtro_set = {tk for tk in estaciones_filtro.split(',') if tk}
         team_keys = {tk for tk in team_keys if tk in filtro_set}
+
+    # Filtro opcional por razón social (viene del modal del panel admin
+    # cuando las estaciones filtradas por búsqueda pertenecen a 2+ razones
+    # sociales distintas).
+    razon_social_filtro = request.GET.get('razon_social')
+    if razon_social_filtro:
+        from stations.models import Station
+        razones_set = {rs for rs in razon_social_filtro.split(',') if rs}
+        team_keys_razon_social = set(
+            Station.objects
+            .filter(team_key__in=team_keys, razon_social__in=razones_set)
+            .values_list('team_key', flat=True)
+        )
+        team_keys = team_keys & team_keys_razon_social
 
     # Mismo universo de empleados que el panel admin (dedup por TSA,
     # puestos excluidos, filtro por semana) para que el layout solo
