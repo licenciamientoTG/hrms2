@@ -103,6 +103,13 @@ class Recognition(models.Model):
     )
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="draft", db_index=True)
 
+    # Cumpleaños creados por la sincronización de Drive: número de reloj y
+    # nombre con los que se matcheó al empleado al crear el comunicado. Se
+    # vuelve a buscar con estos datos al momento de publicar (en vez de
+    # confiar en 'recipients', que se vacía si el empleado se da de baja).
+    cumpleanos_numero_empleado = models.CharField(max_length=20, null=True, blank=True)
+    cumpleanos_nombre = models.CharField(max_length=255, null=True, blank=True)
+
     class Meta:
         ordering = ("-published_at", "-created_at")
         

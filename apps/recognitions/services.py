@@ -14,14 +14,25 @@ def _es_categoria_cumpleanos(recognition):
 
 def _destinatario_de_cumpleanos_ya_no_existe(recognition):
     """
-    True si ya no se debe publicar: sin destinatario (su User fue borrado al
-    desactivar al empleado) o el empleado vinculado ya no está activo.
+    True si ya no se debe publicar: se vuelve a buscar al empleado del
+    cumpleañero por número de reloj + nombre (igual que al crear el
+    comunicado en la sincronización de Drive) y no se encuentra a nadie
+    activo. No depender de 'recipients': se vacía solo cuando el empleado
+    se da de baja (su User se borra), así que para ese momento ya no sirve
+    para detectar la baja.
+
+    Comunicados sin estos datos guardados (cumpleaños manuales) no tienen
+    forma de re-verificarse: se deja pasar igual que siempre.
     """
-    user = recognition.recipients.first()
-    if not user:
-        return True
-    emp = getattr(user, "employee", None)
-    return bool(emp and not emp.is_active)
+    numero = recognition.cumpleanos_numero_empleado
+    if not numero:
+        return False
+
+    from .drive_birthdays_service import _employee_by_number, _name_tokens
+
+    name_tokens = _name_tokens(recognition.cumpleanos_nombre or "")
+    employee, _reason = _employee_by_number(numero, name_tokens)
+    return employee is None
 
 
 def publish_recognition_if_due(recognition):
@@ -49,9 +60,11 @@ def publish_recognition_if_due(recognition):
         # Bloqueo para concurrencia
         r = type(recognition).objects.select_for_update().get(pk=recognition.pk)
 
-        # --- 0. CUMPLEAÑOS: cancelar en vez de publicar si el empleado ya no está activo ---
+        # --- 0. CUMPLEAÑOS: pasar a borrador en vez de publicar si el empleado ya no está activo ---
         if r.published_at is None and _es_categoria_cumpleanos(r) and _destinatario_de_cumpleanos_ya_no_existe(r):
-            r.delete()
+            r.status = "draft"
+            r.publish_at = None
+            r.save(update_fields=["status", "publish_at"])
             return False, None
 
         # --- 1. PUBLICAR ---

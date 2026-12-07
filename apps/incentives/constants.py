@@ -1,30 +1,7 @@
 # ECV = Esquema de Compensación Variable
-# Estaciones que tienen bomba de Diésel — determina si aplica Categoría B del ECV
-# (las que NO están aquí usan Categoría A, sin indicador de Venta Diésel)
-DIESEL_TEAM_KEYS = {
-    '1376',           # Delicias
-    '2172',           # Parral
-    '4179',           # Gemela Chica
-    '4188',           # Gemela Grande
-    '5465',           # Aztecas
-    # '6947' eliminado: Puerto de Palos usa Categoría A (sin indicador Venta Diésel)
-    '8244',           # Permuta
-    '9191',           # Electrolux
-    '9235',           # Aeronáutica
-    '9893',           # Anapra
-    'Ejercito',       # Ejército Nacional
-    'Satelite',       # Satélite
-    'Fuentes',        # Las Fuentes
-    'Clara',          # Clara
-    'Solis',          # Solis
-    'Santiago',       # Santiago Troncoso
-    'Jarudo',         # Jarudo
-    'Villahumada',    # Villa Ahumada
-    'Travel Center',  # Travel Center
-    'Picachos',       # Picachos
-    'San Rafael',     # San Rafael
-    'Praxedis',       # Praxedis
-}
+# Categoría B del ECV (indicador de Venta Diésel) — no es "¿vende diésel?":
+# Parral y Puerto de Palos sí venden diésel pero usan Categoría A a propósito.
+# Vive en stations.Station.aplica_bono_diesel — ver _diesel_team_keys() en apps/incentives/views.py
 
 # Categoría de bono ECV (A/B/C) por estación — determina el monto mensual del gerente/subgerente
 CATEGORIA_BONO_ESTACION = {
@@ -71,19 +48,6 @@ CATEGORIA_BONO_ESTACION = {
     'Colosio': 'C',
 }
 
-# Team keys de estaciones del Bajío (reciben $240 de bono de venta, sin importar antigüedad)
-BAJIO_TEAM_KEYS = {
-    '11007',           # Independencia/Aguascalientes
-    '1376',            # Delicias
-    '12900',           # El Castaño
-    'Picachos',
-    'Ventanas',
-    'San Rafael',
-    'Puertecito',
-    'Jesus Maria',
-    'Gabriela Mistral',
-    'Colosio',
-}
 
 STATION_TEAMS = {
     '4188': 'Gemela Grande',
@@ -126,50 +90,7 @@ STATION_TEAMS = {
     'Colosio': 'Colosio',
 }
 
-# Responsable (nivel arriba del Jefe de Zona) por estación — dato de negocio,
-# no se deriva de Employee/leader_fk.
-RESPONSABLE_POR_ESTACION = {
-    # Marcela Bravo — Zonas 3 y 4
-    'Gabriela Mistral': 'Marcela Bravo',
-    'Colosio':          'Marcela Bravo',
-    'Jesus Maria':      'Marcela Bravo',
-    'Puertecito':       'Marcela Bravo',
-    'San Rafael':       'Marcela Bravo',
-    'Picachos':         'Marcela Bravo',
-    'Ventanas':         'Marcela Bravo',
-    'Clara':            'Marcela Bravo',
-    'Ejercito':         'Marcela Bravo',
-    'Fuentes':          'Marcela Bravo',
-    'Satelite':         'Marcela Bravo',
-    'Solis':            'Marcela Bravo',
-    'Santiago':         'Marcela Bravo',
-    'Praxedis':         'Marcela Bravo',
-    'Jarudo':           'Marcela Bravo',
-    '1376':             'Marcela Bravo',  # Delicias
-    '12900':            'Marcela Bravo',  # El Castaño
-    # Jonathan Garcia — Zonas 1, 2 y J
-    '5170':             'Jonathan Garcia',  # Plutarco
-    '11007':            'Jonathan Garcia',  # Aguascalientes/Independencia
-    '2172':             'Jonathan Garcia',  # Parral
-    '9235':             'Jonathan Garcia',  # Aeronáutica
-    '9885':             'Jonathan Garcia',  # Custodia
-    '9191':             'Jonathan Garcia',  # Electrolux
-    '7167':             'Jonathan Garcia',  # Miguel de la Madrid
-    '6410':             'Jonathan Garcia',  # Misiones
-    '8244':             'Jonathan Garcia',  # Permuta
-    '6947':             'Jonathan Garcia',  # Puerto de Palos
-    '9893':             'Jonathan Garcia',  # Anapra
-    '5465':             'Jonathan Garcia',  # Aztecas
-    '4179':             'Jonathan Garcia',  # Gemela Chica
-    '4188':             'Jonathan Garcia',  # Gemela Grande
-    '23214':            'Jonathan Garcia',  # Hermanos Escobar
-    '1149':             'Jonathan Garcia',  # Lerdo
-    '2526':             'Jonathan Garcia',  # Lopez Mateos
-    '5317':             'Jonathan Garcia',  # Municipio Libre
-    'Travel Center':    'Jonathan Garcia',
-    '1163':             'Jonathan Garcia',  # Tecnológico
-    'Villahumada':      'Jonathan Garcia',  # Villa Ahumada
-}
+# Responsable (nivel arriba del Jefe de Zona) por estación: ahora vive en Station.responsable
 
 # Mapeo de códigos numéricos del Excel → key en STATION_TEAMS
 # Para las estaciones cuyo Employee.team usa clave de texto, no número.

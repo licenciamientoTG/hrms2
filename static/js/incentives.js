@@ -1236,22 +1236,73 @@ document.addEventListener('DOMContentLoaded', function () {
   }
 
   // Descargar Layout de incentivos: mismo filtro de búsqueda que el Excel ECV.
+  // Si las estaciones filtradas pertenecen a 2+ razones sociales, se pregunta
+  // cuál(es) descargar antes de generar el archivo.
   var btnDescargarLayout = document.getElementById('btn-descargar-layout-incentivos');
   if (btnDescargarLayout) {
+    var btnConfirmarRazonSocial = document.getElementById('btn-confirmar-razon-social');
+    var razonSocialOpcionesEl = document.getElementById('razon-social-opciones');
+    var modalRazonSocialEl = document.getElementById('modal-razon-social');
+
+    var _descargarLayoutConFiltro = function(visibles, total, razonSocial) {
+      var url = new URL(btnDescargarLayout.href, window.location.origin);
+      if (visibles.length > 0 && visibles.length < total) {
+        url.searchParams.set('estaciones', visibles.join(','));
+      }
+      if (razonSocial && razonSocial.length > 0) {
+        url.searchParams.set('razon_social', razonSocial.join(','));
+      }
+      window.location.href = url.toString();
+    };
+
     btnDescargarLayout.addEventListener('click', function(e) {
       var visibles = [];
+      var razonesVisibles = [];
       document.querySelectorAll('.incentives-table tbody .incentives-detail-row').forEach(function(detailRow) {
         if (detailRow.style.display !== 'none' && detailRow.dataset.teamKey) {
           visibles.push(detailRow.dataset.teamKey);
+          var rs = (detailRow.dataset.razonSocial || '').trim();
+          if (rs && razonesVisibles.indexOf(rs) === -1) razonesVisibles.push(rs);
         }
       });
       var total = document.querySelectorAll('.incentives-table tbody .incentives-detail-row').length;
-      if (visibles.length > 0 && visibles.length < total) {
-        e.preventDefault();
-        var url = new URL(btnDescargarLayout.href, window.location.origin);
-        url.searchParams.set('estaciones', visibles.join(','));
-        window.location.href = url.toString();
+      var hayFiltro = visibles.length > 0 && visibles.length < total;
+
+      if (razonesVisibles.length <= 1) {
+        // Una sola razón social entre las estaciones visibles: descarga directa.
+        if (hayFiltro) {
+          e.preventDefault();
+          _descargarLayoutConFiltro(visibles, total, null);
+        }
+        return;
       }
+
+      // 2+ razones sociales entre las estaciones visibles (con o sin filtro
+      // de búsqueda activo): preguntar cuál(es) descargar.
+      e.preventDefault();
+      razonSocialOpcionesEl.innerHTML = razonesVisibles.map(function(rs, i) {
+        var id = 'razon-social-chk-' + i;
+        return '<div class="form-check mb-1">' +
+          '<input class="form-check-input razon-social-chk" type="checkbox" value="' + rs.replace(/"/g, '&quot;') + '" id="' + id + '" checked>' +
+          '<label class="form-check-label" for="' + id + '">' + rs + '</label>' +
+        '</div>';
+      }).join('');
+
+      var modal = bootstrap.Modal.getOrCreateInstance(modalRazonSocialEl);
+      modal.show();
+
+      btnConfirmarRazonSocial.onclick = function() {
+        var seleccionadas = Array.prototype.slice
+          .call(razonSocialOpcionesEl.querySelectorAll('.razon-social-chk:checked'))
+          .map(function(chk) { return chk.value; });
+        if (seleccionadas.length === 0) {
+          Swal.fire({ icon: 'warning', title: 'Selecciona al menos una razón social', confirmButtonColor: '#0d6efd' });
+          return;
+        }
+        modal.hide();
+        var todasSeleccionadas = seleccionadas.length === razonesVisibles.length;
+        _descargarLayoutConFiltro(visibles, total, todasSeleccionadas ? null : seleccionadas);
+      };
     });
   }
 

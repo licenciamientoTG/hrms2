@@ -324,6 +324,8 @@ def sync_birthday_recognitions(actor_user):
                     notify_push=True,
                     status='scheduled',
                     is_public=False,
+                    cumpleanos_numero_empleado=employee.employee_number,
+                    cumpleanos_nombre=full_name,
                 )
                 if grupo:
                     rec.target_groups.set([grupo])
@@ -333,34 +335,31 @@ def sync_birthday_recognitions(actor_user):
             created.append((f['name'], f'{employee.first_name} {employee.last_name}', publish_date))
 
     # --- Limpieza: comunicados programados que ya no deben existir ---
-    # Nota: cuando un Employee pasa a is_active=False, una señal en
-    # apps/employee/signals.py borra su User, lo que vacía 'recipients' sin
-    # borrar el Recognition. Por eso un comunicado de cumpleaños sin
-    # destinatario (en un año donde sí tenemos datos confiables de Drive) se
-    # trata como "empleado de baja" aunque ya no podamos resolver a quién pertenece.
+    # Se vuelve a buscar al empleado por número de reloj + nombre (igual que
+    # al crearlo), no vía 'recipients' (se vacía solo al dar de baja). Un
+    # comunicado sin estos datos guardados (p.ej. creado a mano) NO se toca.
     removed = []
-    qs = Recognition.objects.filter(category=category, status='scheduled').prefetch_related('recipients')
+    qs = Recognition.objects.filter(category=category, status='scheduled')
     for rec in qs:
         year = rec.publish_at.year if rec.publish_at else None
         if year not in years_with_drive_data:
             continue  # no tenemos info confiable de Drive para ese año, no tocar
 
-        user = rec.recipients.first()
-        if not user:
-            removed.append((rec.id, '(sin destinatario)', 'empleado de baja (usuario eliminado)'))
-            rec.delete()
-            continue
+        numero = rec.cumpleanos_numero_empleado
+        if not numero:
+            continue  # sin número guardado, no podemos resolver a quién pertenece
 
-        emp = getattr(user, 'employee', None)
+        emp, _reason = _employee_by_number(numero, _name_tokens(rec.cumpleanos_nombre or ''))
         if not emp:
+            removed.append((rec.id, rec.cumpleanos_nombre or '(sin nombre)', 'empleado inactivo'))
+            rec.status = 'draft'
+            rec.publish_at = None
+            rec.save(update_fields=['status', 'publish_at'])
             continue
 
         foto_eliminada = (emp.id, year) not in found_pairs
-        empleado_inactivo = not emp.is_active
-
-        if empleado_inactivo or foto_eliminada:
-            motivo = 'empleado inactivo' if empleado_inactivo else 'foto eliminada de Drive'
-            removed.append((rec.id, f'{emp.first_name} {emp.last_name}', motivo))
+        if foto_eliminada:
+            removed.append((rec.id, f'{emp.first_name} {emp.last_name}', 'foto eliminada de Drive'))
             rec.delete()
 
     return {'created': created, 'skipped': skipped, 'removed': removed, 'error': None}
