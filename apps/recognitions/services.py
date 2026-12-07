@@ -23,6 +23,9 @@ def _destinatario_de_cumpleanos_ya_no_existe(recognition):
 
     Comunicados sin estos datos guardados (cumpleaños manuales) no tienen
     forma de re-verificarse: se deja pasar igual que siempre.
+
+    También se cancela si el empleado sigue activo pero ya no tiene una
+    cuenta de usuario utilizable (sin user, o user.is_active=False).
     """
     numero = recognition.cumpleanos_numero_empleado
     if not numero:
@@ -32,7 +35,9 @@ def _destinatario_de_cumpleanos_ya_no_existe(recognition):
 
     name_tokens = _name_tokens(recognition.cumpleanos_nombre or "")
     employee, _reason = _employee_by_number(numero, name_tokens)
-    return employee is None
+    if employee is None:
+        return True
+    return not (employee.user_id and employee.user.is_active)
 
 
 def publish_recognition_if_due(recognition):

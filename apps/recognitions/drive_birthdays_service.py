@@ -350,8 +350,10 @@ def sync_birthday_recognitions(actor_user):
             continue  # sin número guardado, no podemos resolver a quién pertenece
 
         emp, _reason = _employee_by_number(numero, _name_tokens(rec.cumpleanos_nombre or ''))
-        if not emp:
-            removed.append((rec.id, rec.cumpleanos_nombre or '(sin nombre)', 'empleado inactivo'))
+        sin_usuario_activo = not (emp and emp.user_id and emp.user.is_active)
+        if not emp or sin_usuario_activo:
+            motivo = 'empleado inactivo' if not emp else 'empleado sin usuario activo'
+            removed.append((rec.id, rec.cumpleanos_nombre or '(sin nombre)', motivo))
             rec.status = 'draft'
             rec.publish_at = None
             rec.save(update_fields=['status', 'publish_at'])
