@@ -78,6 +78,7 @@ INSTALLED_APPS = [
     "apps.monitoring.apps.MonitoringConfig",
     'apps.tools',
     'apps.incentives',
+    'apps.remote_attendance',
 ]
 
 MIDDLEWARE = [
@@ -149,7 +150,25 @@ DATABASES = {
             'driver': os.getenv("DB_DRIVER", "ODBC Driver 17 for SQL Server"),
         },
     },
+    # Base del sistema de checador físico Totalcheck (mismo servidor/credenciales
+    # que 'default'), usada en modo solo-lectura para traer coordenadas reales de
+    # estaciones (tc_locations/tc_stations) para las geocercas de Asistencia remota.
+    'totalcheck': {
+        'ENGINE': os.getenv("DB_ENGINE", "mssql"),
+        'NAME': os.getenv("TOTALCHECK_DB_NAME", "totalcheck"),
+        'USER': os.getenv("DB_USER", "cguser"),
+        'PASSWORD': os.getenv("DB_PASSWORD", ""),
+        'HOST': os.getenv("DB_HOST", "localhost"),
+        'PORT': os.getenv("DB_PORT", "1433"),
+        'OPTIONS': {
+            'driver': os.getenv("DB_DRIVER", "ODBC Driver 17 for SQL Server"),
+        },
+    },
 }
+
+# Nunca correr migraciones contra 'totalcheck': es la BD externa del checador
+# físico, solo se lee (tc_locations/tc_stations) para las geocercas.
+DATABASE_ROUTERS = ['apps.remote_attendance.db_router.TotalcheckRouter']
 
 
 # Password validation

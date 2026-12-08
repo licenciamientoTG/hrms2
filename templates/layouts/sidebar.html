@@ -307,6 +307,16 @@
                 </li>
             {% endif %}
 
+            {% comment %} {% if perms.remote_attendance.Modulo_asistencia_remota %} {% endcomment %}
+            {% if user.username == "4998" or user.is_superuser %}
+                <li class="sidebar-item {% if 'remote_attendance' in request.resolver_match.url_name %}active{% endif %}">
+                    <a class="sidebar-link" href="{% url 'remote_attendance_dashboard' %}">
+                        <i class="fa-solid fa-location-dot"></i>
+                        <span class="align-middle">Asistencia remota</span>
+                    </a>
+                </li>
+            {% endif %}
+
             {% comment %} {% if not user.is_staff or perms.policies.view_policy %} {% endcomment %}
             {% comment %} {% if perms.policies.view_policy %}    
                 <li class="sidebar-item {% if 'policies' in request.resolver_match.url_name %}active{% endif %}">
