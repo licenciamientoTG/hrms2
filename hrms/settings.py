@@ -30,9 +30,6 @@ SECRET_KEY = 'django-insecure-)xa@r^^@7z#&_6qrg*5e8e_@yq4pixyw3ow4vhvl-ylrb4h-*7
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv("DJANGO_DEBUG", "False") == "True"
 
-# Contraseña fija usada al crear un usuario nuevo o al reiniciarla a default
-DEFAULT_EMPLOYEE_PASSWORD = os.getenv("DEFAULT_EMPLOYEE_PASSWORD")
-
 ALLOWED_HOSTS = [
     "hrms.totalgasonline.net",
     "10.200.1.222",
@@ -81,6 +78,7 @@ INSTALLED_APPS = [
     "apps.monitoring.apps.MonitoringConfig",
     'apps.tools',
     'apps.incentives',
+    'apps.remote_attendance',
 ]
 
 MIDDLEWARE = [
@@ -152,7 +150,25 @@ DATABASES = {
             'driver': os.getenv("DB_DRIVER", "ODBC Driver 17 for SQL Server"),
         },
     },
+    # Base del sistema de checador físico Totalcheck (mismo servidor/credenciales
+    # que 'default'), usada en modo solo-lectura para traer coordenadas reales de
+    # estaciones (tc_locations/tc_stations) para las geocercas de Asistencia remota.
+    'totalcheck': {
+        'ENGINE': os.getenv("DB_ENGINE", "mssql"),
+        'NAME': os.getenv("TOTALCHECK_DB_NAME", "totalcheck"),
+        'USER': os.getenv("DB_USER", "cguser"),
+        'PASSWORD': os.getenv("DB_PASSWORD", ""),
+        'HOST': os.getenv("DB_HOST", "localhost"),
+        'PORT': os.getenv("DB_PORT", "1433"),
+        'OPTIONS': {
+            'driver': os.getenv("DB_DRIVER", "ODBC Driver 17 for SQL Server"),
+        },
+    },
 }
+
+# Nunca correr migraciones contra 'totalcheck': es la BD externa del checador
+# físico, solo se lee (tc_locations/tc_stations) para las geocercas.
+DATABASE_ROUTERS = ['apps.remote_attendance.db_router.TotalcheckRouter']
 
 
 # Password validation

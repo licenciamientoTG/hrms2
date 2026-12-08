@@ -1,0 +1,142 @@
+{% extends 'layouts/base.html' %}
+
+{% block page_title %}Asistencia remota{% endblock %}
+{% block title %}Asistencia remota{% endblock %}
+
+{% block content %}
+
+<div class="card mb-4">
+  <div class="card-body">
+    <h4 class="mb-3">Checar entrada / salida</h4>
+    <p class="text-muted small">Al presionar el botón se pedirá tu ubicación. Si estás dentro del rango de Corporativo, Aqua o alguna estación se registrará automáticamente; si no, se te pedirá indicar el motivo.</p>
+
+    <div id="chk-mensaje"></div>
+
+    <div id="chk-reason-wrap" class="mb-3 d-none">
+      <label class="form-label">Motivo de checada fuera de rango</label>
+      <textarea id="chk-reason" class="form-control" rows="2" placeholder="Explica por qué checas fuera de rango"></textarea>
+    </div>
+
+    <button id="btn-checar" class="btn btn-primary">
+      <i class="fa-solid fa-location-dot"></i> Checar ahora
+    </button>
+  </div>
+</div>
+
+<div class="card mb-4">
+  <div class="card-body">
+    <h5>Checadas de hoy</h5>
+    {% if checks_hoy %}
+      <ul class="list-group">
+        {% for c in checks_hoy %}
+          <li class="list-group-item d-flex justify-content-between align-items-center">
+            {{ c.checked_at|date:"H:i:s" }} — {{ c.matched_location.name|default:"Fuera de rango" }}
+            {% if c.is_out_of_range %}<span class="badge bg-warning text-dark">Fuera de rango</span>{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="text-muted">Todavía no tienes checadas hoy.</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card mb-4">
+  <div class="card-body">
+    <h5>Resumen de la semana</h5>
+    {% if resumen_semana %}
+      <p>Horas trabajadas (tope 46h/semana): <strong>{{ resumen_semana.horas_computadas|floatformat:1 }} h</strong></p>
+      {% if resumen_semana.excedente_descartado > 0 %}
+        <p class="text-muted small">Horas fuera de tope, no contabilizadas: {{ resumen_semana.excedente_descartado|floatformat:1 }} h</p>
+      {% endif %}
+      <table class="table table-sm">
+        <thead><tr><th>Día</th><th>Entrada</th><th>Salida</th></tr></thead>
+        <tbody>
+          {% for dia in resumen_semana.dias %}
+            <tr>
+              <td>{{ dia.fecha|date:"D d/m" }}</td>
+              <td>{{ dia.entrada.checked_at|date:"H:i" }}</td>
+              <td>{{ dia.salida.checked_at|date:"H:i" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="text-muted">Sin checadas esta semana.</p>
+    {% endif %}
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  const btn = document.getElementById('btn-checar');
+  const mensaje = document.getElementById('chk-mensaje');
+  const reasonWrap = document.getElementById('chk-reason-wrap');
+  const reasonInput = document.getElementById('chk-reason');
+
+  function mostrarMensaje(texto, tipo) {
+    mensaje.innerHTML = `<div class="alert alert-${tipo}">${texto}</div>`;
+  }
+
+  function enviarChecada(lat, lon) {
+    const body = new URLSearchParams({
+      latitude: lat,
+      longitude: lon,
+      reason: reasonInput.value || '',
+    });
+
+    fetch("{% url 'registrar_checada' %}", {
+      method: 'POST',
+      headers: {
+        'X-CSRFToken': document.cookie.match(/csrftoken=([^;]+)/)?.[1] || '',
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body,
+    })
+      .then((resp) => resp.json())
+      .then((data) => {
+        if (data.ok) {
+          mostrarMensaje(`Checada registrada a las ${data.checked_at}${data.location ? ' en ' + data.location : ''}${data.fuera_de_rango ? ' (fuera de rango)' : ''}.`, 'success');
+          reasonWrap.classList.add('d-none');
+          setTimeout(() => window.location.reload(), 1500);
+        } else if (data.fuera_de_rango) {
+          reasonWrap.classList.remove('d-none');
+          mostrarMensaje(data.error, 'warning');
+        } else {
+          mostrarMensaje(data.error, 'danger');
+        }
+      })
+      .catch(() => mostrarMensaje('No se pudo registrar la checada. Intenta de nuevo.', 'danger'));
+  }
+
+  function mensajeErrorUbicacion(err) {
+    if (err && err.code === 1) {
+      return 'Tu navegador tiene bloqueada la ubicación para este sitio. Da clic en el ícono de candado/información junto a la dirección del sitio, busca "Ubicación" y cámbialo a "Permitir", luego recarga la página e intenta de nuevo.';
+    }
+    if (err && err.code === 2) {
+      return 'No se pudo determinar tu ubicación. Verifica que el GPS/Ubicación esté activado en tu celular o computadora e intenta de nuevo.';
+    }
+    if (err && err.code === 3) {
+      return 'Tardó demasiado en obtener tu ubicación. Intenta de nuevo, idealmente cerca de una ventana o al aire libre.';
+    }
+    return 'No se pudo obtener tu ubicación. Revisa los permisos de ubicación del navegador e intenta de nuevo.';
+  }
+
+  btn.addEventListener('click', () => {
+    if (!navigator.geolocation) {
+      mostrarMensaje('Este dispositivo/navegador no soporta geolocalización.', 'danger');
+      return;
+    }
+    mostrarMensaje('Obteniendo tu ubicación…', 'info');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => enviarChecada(pos.coords.latitude, pos.coords.longitude),
+      (err) => mostrarMensaje(mensajeErrorUbicacion(err), 'danger'),
+      { enableHighAccuracy: true, timeout: 10000 },
+    );
+  });
+})();
+</script>
+{% endblock %}

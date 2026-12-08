@@ -41,6 +41,7 @@ urlpatterns = [
     path("career_plan/", include("apps.career_plan.urls")),
     path("tools/", include("apps.tools.urls")),
     path("incentives/", include("apps.incentives.urls")),
+    path("asistencia-remota/", include("apps.remote_attendance.urls")),
 
     # Password change forzado
     path("change-password/", force_password_change, name="force_password_change"),
