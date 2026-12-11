@@ -1,7 +1,27 @@
 {% extends 'layouts/base.html' %}
+{% load static %}
 
 {% block page_title %}Asistencia remota — Administración{% endblock %}
 {% block title %}Asistencia remota — Administración{% endblock %}
+
+{% block styles %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<style>
+#mapa-asistencia { height: 420px; width: 100%; border-radius: 0.375rem; }
+.mapa-indicador-borde {
+  position: absolute;
+  z-index: 650;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+  background-size: cover;
+  background-position: center;
+  opacity: 0.85;
+}
+</style>
+{% endblock %}
 
 {% block content %}
 
@@ -37,6 +57,13 @@
 
 <div class="card mb-4">
   <div class="card-body">
+    <h5 class="mb-3">Mapa de checadas</h5>
+    <div id="mapa-asistencia"></div>
+  </div>
+</div>
+
+<div class="card mb-4">
+  <div class="card-body">
     <table class="table table-striped table-sm">
       <thead>
         <tr>
@@ -50,7 +77,7 @@
             <td>{{ c.employee.company }}</td>
             <td>{{ c.employee }}</td>
             <td>{{ c.checked_at|date:"Y-m-d" }}</td>
-            <td>{{ c.checked_at|date:"H:i:s" }}</td>
+            <td>{{ c.checked_at|date:"h:i:s A" }}</td>
             <td>{{ c.week_number }}</td>
             <td>{{ c.matched_location.name|default:"—" }}</td>
             <td>{{ c.distance_meters|default:"—" }}</td>
@@ -65,4 +92,117 @@
   </div>
 </div>
 
+{% endblock %}
+
+{% block scripts %}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script>
+(() => {
+  const geocercas = {{ geocercas_json|safe }};
+  const checks = {{ checks_json|safe }};
+  const logoUrl = '{% static "template/img/logos/logo_sencillo.png" %}';
+  const logoIcon = L.icon({
+    iconUrl: logoUrl,
+    iconSize: [34, 34],
+    iconAnchor: [17, 17],
+  });
+
+  const centro = geocercas.length ? [geocercas[0].lat, geocercas[0].lng] : [28.6, -106.1];
+  const mapa = L.map('mapa-asistencia').setView(centro, 7);
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+    attribution: 'Tiles &copy; Esri &mdash; Source: Esri, DeLorme, NAVTEQ',
+    maxZoom: 19,
+  }).addTo(mapa);
+
+  const bounds = [];
+
+  geocercas.forEach((g) => {
+    L.marker([g.lat, g.lng], { icon: logoIcon }).addTo(mapa)
+      .bindPopup(`<strong>${g.name}</strong><br>Radio: ${g.radius} m`);
+    bounds.push([g.lat, g.lng]);
+  });
+
+  function interseccionBorde(dx, dy, w, h, margen) {
+    const minX = margen, maxX = w - margen, minY = margen, maxY = h - margen;
+    const cx = w / 2, cy = h / 2;
+    let tMin = Infinity;
+    [
+      dx !== 0 ? (minX - cx) / dx : null,
+      dx !== 0 ? (maxX - cx) / dx : null,
+    ].forEach((t) => {
+      if (t !== null && t > 0) {
+        const y = cy + t * dy;
+        if (y >= minY && y <= maxY) tMin = Math.min(tMin, t);
+      }
+    });
+    [
+      dy !== 0 ? (minY - cy) / dy : null,
+      dy !== 0 ? (maxY - cy) / dy : null,
+    ].forEach((t) => {
+      if (t !== null && t > 0) {
+        const x = cx + t * dx;
+        if (x >= minX && x <= maxX) tMin = Math.min(tMin, t);
+      }
+    });
+    if (!isFinite(tMin)) return null;
+    return { x: cx + tMin * dx, y: cy + tMin * dy };
+  }
+
+  const indicadoresBorde = [];
+
+  function actualizarIndicadoresBorde() {
+    const viewBounds = mapa.getBounds();
+    const size = mapa.getSize();
+    geocercas.forEach((g, i) => {
+      const latlng = L.latLng(g.lat, g.lng);
+      let indicador = indicadoresBorde[i];
+      if (viewBounds.contains(latlng)) {
+        if (indicador) indicador.style.display = 'none';
+        return;
+      }
+      const puntoReal = mapa.latLngToContainerPoint(latlng);
+      const dx = puntoReal.x - size.x / 2;
+      const dy = puntoReal.y - size.y / 2;
+      const borde = interseccionBorde(dx, dy, size.x, size.y, 18);
+      if (!borde) {
+        if (indicador) indicador.style.display = 'none';
+        return;
+      }
+      if (!indicador) {
+        indicador = document.createElement('div');
+        indicador.className = 'mapa-indicador-borde';
+        indicador.style.backgroundImage = `url('${logoUrl}')`;
+        indicador.title = g.name;
+        indicador.addEventListener('click', () => mapa.panTo(latlng));
+        mapa.getContainer().appendChild(indicador);
+        indicadoresBorde[i] = indicador;
+      }
+      indicador.style.display = 'block';
+      indicador.style.left = `${borde.x}px`;
+      indicador.style.top = `${borde.y}px`;
+      indicador.style.transform = 'translate(-50%, -50%)';
+    });
+  }
+
+  mapa.on('move zoom', actualizarIndicadoresBorde);
+
+  checks.forEach((c) => {
+    const marker = L.circleMarker([c.lat, c.lng], {
+      radius: 6,
+      color: c.fuera_de_rango ? '#dc3545' : '#198754',
+      fillOpacity: 0.9,
+    }).addTo(mapa);
+    marker.bindPopup(
+      `<strong>${c.employee}</strong><br>${c.checked_at}<br>` +
+      `${c.location ? c.location : 'Fuera de rango'}${c.distance != null ? ' (' + c.distance + ' m)' : ''}`
+    );
+    bounds.push([c.lat, c.lng]);
+  });
+
+  if (bounds.length) {
+    mapa.fitBounds(bounds, { padding: [20, 20] });
+  }
+  actualizarIndicadoresBorde();
+})();
+</script>
 {% endblock %}

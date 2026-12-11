@@ -293,7 +293,7 @@ function cargarSemana(empId) {
       actualizarIndicadorECV('mistery', tieneMistery, empId);
       _actualizarIncidenciasEmp(empId, window._incidenciasEstaciones);
       _actualizarFaltantesEmp(empId, window._faltantesEstaciones);
-      _actualizarECVEmp(empId, window._ecvScoreEstaciones);
+      _actualizarECVEmp(empId, window._ecvScoreEstaciones, window._ecvEmpSinEcv);
       if (data.comentarios) {
         Object.keys(data.comentarios).forEach(function(tipo) {
           var ta = document.querySelector(
@@ -947,7 +947,7 @@ function syncFaltantesSemana() {
 
 // ── Sincronización de ECV (score total en puntos %) ──────────────────────────
 
-function _actualizarECVEmp(empId, ecvEstaciones) {
+function _actualizarECVEmp(empId, ecvEstaciones, empSinEcv) {
   var row = document.querySelector('.zona-emp-row[data-emp-id="' + empId + '"]');
   if (!row || !ecvEstaciones) return;
   var teamKey = row.dataset.teamKey;
@@ -977,12 +977,15 @@ function _actualizarECVEmp(empId, ecvEstaciones) {
     // Para gerentes/subgerentes: mostrar bono debajo del % en la celda total
     if (row.classList.contains('emp-manager-row') && est.categoria_bono) {
       var esSubger = row.dataset.esSubgerente === '1';
-      var monto = esSubger ? est.bono_subgerente : est.bono_gerente;
+      var sinEcvPorFalta = !!(empSinEcv && empSinEcv[empId]);
+      var monto = sinEcvPorFalta ? 0 : (esSubger ? est.bono_subgerente : est.bono_gerente);
       var bonoHtml = '';
       if (monto && monto > 0) {
         bonoHtml = '<br><small style="font-size:11px; font-weight:600; color:#198754;">$' +
           monto.toLocaleString('es-MX', {minimumFractionDigits:2, maximumFractionDigits:2}) +
           ' <span style="color:#6c757d; font-weight:400;">Cat.' + est.categoria_bono + '</span></small>';
+      } else if (sinEcvPorFalta) {
+        bonoHtml = '<br><small style="font-size:11px; color:#dc3545;">Bono: $0 (falta)</small>';
       } else if (est.total_puntos < 80) {
         bonoHtml = '<br><small style="font-size:11px; color:#dc3545;">Bono: $0</small>';
       }
@@ -999,6 +1002,7 @@ function syncECVSemana() {
       var estaciones = data.estaciones || {};
 
       window._ecvScoreEstaciones = estaciones;
+      window._ecvEmpSinEcv = data.emp_sin_ecv || {};
 
       // Vista gerente: actualizar badges y total de la fila ECV
       if (typeof MANAGER_TEAM_KEY !== 'undefined' && MANAGER_TEAM_KEY) {
@@ -1028,7 +1032,7 @@ function syncECVSemana() {
       // Vista admin/zona: guardar para filas ya expandidas y futuras expansiones
       document.querySelectorAll('.zona-emp-row.zona-expanded').forEach(function(row) {
         var empId = row.dataset.empId;
-        if (empId) _actualizarECVEmp(empId, estaciones);
+        if (empId) _actualizarECVEmp(empId, estaciones, window._ecvEmpSinEcv);
       });
     });
 }
@@ -1198,7 +1202,10 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   }
 
-  // Filtro de búsqueda en la tabla de estaciones
+  // Filtro de búsqueda en la tabla de estaciones. También busca colaboradores
+  // dentro de cada estación (aunque esté colapsada) y la abre automáticamente
+  // si el match viene de un empleado, para no tener que buscar la estación
+  // primero y luego al colaborador adentro.
   var searchInput = document.getElementById('incentives-search');
   if (searchInput) {
     searchInput.addEventListener('input', function() {
@@ -1206,10 +1213,32 @@ document.addEventListener('DOMContentLoaded', function () {
       document.querySelectorAll('.incentives-table tbody .station-row').forEach(function(row) {
         var deptId = row.dataset.deptId;
         var detailRow = document.querySelector('.incentives-detail-row[data-dept-id="' + deptId + '"]');
-        var text = row.innerText.toLowerCase();
-        var match = terms.length === 0 || terms.every(function(term) { return text.includes(term); });
+        var stationText = row.innerText.toLowerCase();
+        var stationMatch = terms.length === 0 || terms.every(function(term) { return stationText.includes(term); });
+
+        var empRows = detailRow ? detailRow.querySelectorAll('.zona-emp-row') : [];
+        var empMatchCount = 0;
+        empRows.forEach(function(empRow) {
+          var empText = empRow.innerText.toLowerCase();
+          var empMatch = terms.length > 0 && terms.every(function(term) { return empText.includes(term); });
+          empRow.classList.toggle('search-emp-match', empMatch);
+          if (empMatch) empMatchCount++;
+        });
+
+        var match = stationMatch || empMatchCount > 0;
         row.style.display = match ? '' : 'none';
         if (detailRow) detailRow.style.display = match ? '' : 'none';
+
+        if (detailRow) {
+          if (!stationMatch && empMatchCount > 0) {
+            if (!row.classList.contains('expanded')) row.classList.add('search-auto-expanded');
+            row.classList.add('expanded');
+            detailRow.classList.remove('d-none');
+          } else if (row.classList.contains('search-auto-expanded')) {
+            row.classList.remove('expanded', 'search-auto-expanded');
+            detailRow.classList.add('d-none');
+          }
+        }
       });
     });
   }
@@ -1250,7 +1279,9 @@ document.addEventListener('DOMContentLoaded', function () {
         url.searchParams.set('estaciones', visibles.join(','));
       }
       if (razonSocial && razonSocial.length > 0) {
-        url.searchParams.set('razon_social', razonSocial.join(','));
+        // '||' como separador: los nombres de razón social pueden traer comas
+        // propias (ej. "Díaz Gas, S.A. De C.V."), así que ',' no sirve aquí.
+        url.searchParams.set('razon_social', razonSocial.join('||'));
       }
       window.location.href = url.toString();
     };

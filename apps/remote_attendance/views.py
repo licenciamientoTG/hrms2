@@ -1,3 +1,5 @@
+import json
+from collections import defaultdict
 from datetime import date, timedelta
 
 from django.contrib import messages
@@ -10,7 +12,7 @@ from django.views.decorators.http import require_POST
 from apps.employee.models import Employee
 
 from .models import CheckLocation, RemoteCheck
-from .services import horas_trabajadas_semana, match_location
+from .services import estado_checada, horas_trabajadas_semana, match_location
 
 PUESTOS_EXCLUIDOS_ASISTENCIA_REMOTA = {
     'Oficial de Servicio al Cliente',
@@ -25,6 +27,19 @@ def _employee_requerido(request):
 
 def _puede_checar(employee):
     return not (employee.job_position and employee.job_position.title in PUESTOS_EXCLUIDOS_ASISTENCIA_REMOTA)
+
+
+def _geocercas_json():
+    return json.dumps([
+        {
+            'name': loc.name,
+            'lat': float(loc.latitude),
+            'lng': float(loc.longitude),
+            'radius': loc.radius_meters,
+            'type': loc.location_type,
+        }
+        for loc in CheckLocation.objects.filter(is_active=True)
+    ])
 
 
 @login_required
@@ -54,10 +69,15 @@ def remote_attendance_dashboard_user(request):
         ).order_by('checked_at')
     )
     resumen_semana = horas_trabajadas_semana(checks_semana) if checks_semana else None
+    estado = estado_checada(employee)
 
     return render(request, 'remote_attendance/user/dashboard.html', {
         'resumen_semana': resumen_semana,
-        'checks_hoy': [c for c in checks_semana if c.checked_at.date() == hoy],
+        'checks_hoy': [c for c in checks_semana if timezone.localtime(c.checked_at).date() == hoy],
+        'proximo_tipo': estado['tipo'],
+        'checada_bloqueada': estado['bloqueado'],
+        'motivo_bloqueo': estado['motivo'],
+        'geocercas_json': _geocercas_json(),
     })
 
 
@@ -68,6 +88,10 @@ def registrar_checada(request):
 
     if not request.user.has_perm('remote_attendance.Modulo_asistencia_remota'):
         return JsonResponse({'ok': False, 'error': 'Tu puesto no aplica para Asistencia remota.'}, status=403)
+
+    estado = estado_checada(employee)
+    if estado['bloqueado']:
+        return JsonResponse({'ok': False, 'error': estado['motivo']}, status=400)
 
     try:
         latitude = float(request.POST.get('latitude'))
@@ -88,6 +112,7 @@ def registrar_checada(request):
 
     check = RemoteCheck.objects.create(
         employee=employee,
+        tipo=estado['tipo'],
         latitude=latitude,
         longitude=longitude,
         matched_location=location,
@@ -98,7 +123,8 @@ def registrar_checada(request):
 
     return JsonResponse({
         'ok': True,
-        'checked_at': timezone.localtime(check.checked_at).strftime('%H:%M:%S'),
+        'tipo': check.tipo,
+        'checked_at': timezone.localtime(check.checked_at).strftime('%I:%M:%S %p'),
         'location': location.name if location else None,
         'fuera_de_rango': check.is_out_of_range,
     })
@@ -122,12 +148,42 @@ def remote_attendance_dashboard_admin(request):
     if empresa_sel:
         checks = checks.filter(employee__company=empresa_sel)
 
+    checks_recientes = list(checks.order_by('-checked_at')[:500])
+
+    orden_empleados = []
+    vistos = set()
+    por_empleado = defaultdict(list)
+    for c in checks_recientes:
+        por_empleado[c.employee_id].append(c)
+        if c.employee_id not in vistos:
+            vistos.add(c.employee_id)
+            orden_empleados.append(c.employee_id)
+
+    checks = []
+    for empleado_id in orden_empleados:
+        checks.extend(sorted(por_empleado[empleado_id], key=lambda c: c.checked_at))
+
+    checks_json = json.dumps([
+        {
+            'employee': str(c.employee),
+            'lat': float(c.latitude),
+            'lng': float(c.longitude),
+            'checked_at': timezone.localtime(c.checked_at).strftime('%Y-%m-%d %I:%M %p'),
+            'location': c.matched_location.name if c.matched_location else None,
+            'distance': c.distance_meters,
+            'fuera_de_rango': c.is_out_of_range,
+        }
+        for c in checks
+    ])
+
     return render(request, 'remote_attendance/admin/dashboard.html', {
         'empresas': empresas,
         'empresa_sel': empresa_sel,
         'fecha_inicio': fecha_inicio,
         'fecha_fin': fecha_fin,
-        'checks': checks.order_by('-checked_at')[:500],
+        'checks': checks,
+        'checks_json': checks_json,
+        'geocercas_json': _geocercas_json(),
     })
 
 
@@ -161,12 +217,13 @@ def exportar_checadas_excel(request):
         cell.font = Font(bold=True)
 
     for check in checks:
+        checked_at_local = timezone.localtime(check.checked_at)
         ws.append([
             check.employee.company or '',
             str(check.employee),
             check.employee.employee_number,
-            check.checked_at.strftime('%Y-%m-%d'),
-            check.checked_at.strftime('%H:%M:%S'),
+            checked_at_local.strftime('%Y-%m-%d'),
+            checked_at_local.strftime('%I:%M:%S %p'),
             check.week_number,
             check.iso_year,
             check.matched_location.name if check.matched_location else '',

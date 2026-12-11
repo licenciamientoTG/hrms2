@@ -94,6 +94,8 @@
 /* Zona — tabla de empleados dentro de la estación */
 .zona-emp-table th { font-size: 12px; }
 .zona-emp-row:hover { background: #f0f5ff; }
+.zona-emp-row.search-emp-match:not(.zona-expanded) { background: #fff3cd; }
+.zona-emp-row.search-emp-match:not(.zona-expanded) td { font-weight: 600; }
 .zona-emp-row.zona-expanded { background: #1e40af !important; color: #fff; }
 .zona-emp-row.zona-expanded td { color: #fff !important; font-weight: 600; }
 .zona-emp-row.zona-expanded .zona-emp-toggle { transform: rotate(90deg); color: #fff !important; }

@@ -21,6 +21,13 @@ class CheckLocation(models.Model):
     )
     is_active = models.BooleanField('Activa', default=True)
 
+    location_type = models.CharField(
+        'Tipo de ubicación', max_length=20,
+        choices=[('office', 'Oficina'), ('station', 'Estación')],
+        default='station',
+        help_text='Las oficinas tienen prioridad sobre las estaciones cuando un empleado cae dentro de rango de ambas.',
+    )
+
     source = models.CharField(
         'Origen', max_length=20,
         choices=[('totalcheck', 'Totalcheck'), ('manual', 'Manual')],
@@ -45,16 +52,18 @@ class CheckLocation(models.Model):
 class RemoteCheck(models.Model):
     """Una checada (entrada/salida) capturada por geolocalización.
 
-    No se guarda un campo 'tipo' fijo: si es la primera checada del
-    empleado en el día se considera Entrada, la más reciente del día es
-    la Salida; eso se calcula al mostrar/exportar, nunca al guardar, para
-    no tener que recalcular registros previos cada vez que llega una nueva
-    checada.
+    El tipo se asigna al crear la checada según `services.siguiente_tipo()`:
+    alterna entrada/salida por empleado sin importar el día, para soportar
+    turnos que cruzan la medianoche (entrada en la noche, salida ya al día
+    siguiente cuenta como un solo turno, no como dos checadas sueltas).
     """
+
+    TIPO_CHOICES = [('entrada', 'Entrada'), ('salida', 'Salida')]
 
     employee = models.ForeignKey(
         'employee.Employee', on_delete=models.CASCADE, related_name='remote_checks',
     )
+    tipo = models.CharField('Tipo', max_length=10, choices=TIPO_CHOICES, default='entrada')
     checked_at = models.DateTimeField('Fecha y hora', default=timezone.now)
 
     latitude = models.DecimalField('Latitud enviada', max_digits=10, decimal_places=7)
@@ -90,7 +99,7 @@ class RemoteCheck(models.Model):
         ]
 
     def save(self, *args, **kwargs):
-        iso_year, iso_week, _ = self.checked_at.isocalendar()
+        iso_year, iso_week, _ = timezone.localtime(self.checked_at).isocalendar()
         self.iso_year = iso_year
         self.week_number = iso_week
         super().save(*args, **kwargs)
