@@ -1,8 +1,9 @@
-from collections import defaultdict
 from decimal import Decimal
 from math import asin, cos, radians, sin, sqrt
 
-from .models import CheckLocation
+from django.utils import timezone
+
+from .models import CheckLocation, RemoteCheck
 
 EARTH_RADIUS_METERS = 6371000
 WEEKLY_HOURS_CAP = Decimal('46')
@@ -22,15 +23,29 @@ def match_location(latitude, longitude):
     Devuelve (location_o_None, distancia_metros_o_None, dentro_de_rango).
     `location` se regresa aunque esté fuera de rango (es la más cercana),
     para que la checada quede con una referencia de a qué área se acercó más.
+
+    Si el punto cae dentro de rango de una oficina Y de una estación a la vez
+    (ej. Corporativo y una estación están a unos metros una de otra), se
+    prefiere la oficina: es el lugar de trabajo real del empleado, no una
+    coincidencia geográfica.
     """
     mejor_location = None
     mejor_distancia = None
+    mejor_office_en_rango = None
+    mejor_office_distancia = None
 
     for location in CheckLocation.objects.filter(is_active=True):
         distancia = haversine_meters(latitude, longitude, location.latitude, location.longitude)
         if mejor_distancia is None or distancia < mejor_distancia:
             mejor_distancia = distancia
             mejor_location = location
+        if location.location_type == 'office' and distancia <= location.radius_meters:
+            if mejor_office_distancia is None or distancia < mejor_office_distancia:
+                mejor_office_distancia = distancia
+                mejor_office_en_rango = location
+
+    if mejor_office_en_rango is not None:
+        return mejor_office_en_rango, round(mejor_office_distancia), True
 
     if mejor_location is None:
         return None, None, False
@@ -39,25 +54,72 @@ def match_location(latitude, longitude):
     return mejor_location, round(mejor_distancia), dentro_de_rango
 
 
-def agrupar_entrada_salida(checks):
-    """Agrupa checadas (ya ordenadas o no) por día local de `checked_at`.
+def estado_checada(employee):
+    """Determina si el empleado puede checar y, si puede, de qué tipo.
 
-    Regresa una lista de dicts: fecha, entrada (primera checada), salida
-    (última checada del día; si solo hay una, entrada y salida son la misma).
+    Reglas:
+    - Si no tiene checadas, o su última checada fue una entrada (turno
+      abierto), puede checar: entrada o salida respectivamente. Cerrar un
+      turno (salida) nunca se bloquea por fecha, para permitir turnos que
+      cruzan la medianoche.
+    - Si su última checada fue una salida (turno cerrado) el mismo día
+      local de hoy, se bloquea: ya completó su entrada y salida de hoy.
+    - Si esa salida fue en un día anterior, puede abrir un turno nuevo
+      (entrada) hoy.
+
+    Regresa un dict: {'tipo': 'entrada'|'salida'|None, 'bloqueado': bool,
+    'motivo': str}.
     """
-    por_dia = defaultdict(list)
-    for check in checks:
-        por_dia[check.checked_at.date()].append(check)
+    ultima = RemoteCheck.objects.filter(employee=employee).order_by('-checked_at').first()
 
+    if ultima is None:
+        return {'tipo': 'entrada', 'bloqueado': False, 'motivo': ''}
+
+    if ultima.tipo == 'entrada':
+        return {'tipo': 'salida', 'bloqueado': False, 'motivo': ''}
+
+    if timezone.localtime(ultima.checked_at).date() == timezone.localdate():
+        return {
+            'tipo': None, 'bloqueado': True,
+            'motivo': 'Ya registraste tu entrada y salida de hoy.',
+        }
+
+    return {'tipo': 'entrada', 'bloqueado': False, 'motivo': ''}
+
+
+def agrupar_entrada_salida(checks):
+    """Agrupa checadas en turnos (entrada + su salida), por tipo y no por
+    día: así un turno que cruza la medianoche (entrada una noche, salida ya
+    al día siguiente) queda como un solo turno en vez de partirse en dos.
+
+    Regresa una lista de dicts: fecha (la de la entrada del turno), entrada,
+    salida (None si el turno sigue abierto) y checks.
+    """
+    checks_ordenados = sorted(checks, key=lambda c: c.checked_at)
     resultado = []
-    for fecha in sorted(por_dia.keys()):
-        checks_dia = sorted(por_dia[fecha], key=lambda c: c.checked_at)
-        resultado.append({
-            'fecha': fecha,
-            'entrada': checks_dia[0],
-            'salida': checks_dia[-1],
-            'checks': checks_dia,
-        })
+    entrada_pendiente = None
+
+    def _turno(entrada, salida):
+        ancla = entrada or salida
+        return {
+            'fecha': timezone.localtime(ancla.checked_at).date(),
+            'entrada': entrada,
+            'salida': salida,
+            'checks': [c for c in (entrada, salida) if c is not None],
+        }
+
+    for check in checks_ordenados:
+        if check.tipo == 'entrada':
+            if entrada_pendiente is not None:
+                resultado.append(_turno(entrada_pendiente, None))
+            entrada_pendiente = check
+        else:
+            resultado.append(_turno(entrada_pendiente, check))
+            entrada_pendiente = None
+
+    if entrada_pendiente is not None:
+        resultado.append(_turno(entrada_pendiente, None))
+
     return resultado
 
 
@@ -69,6 +131,8 @@ def horas_trabajadas_semana(checks_semana):
     dias = agrupar_entrada_salida(checks_semana)
     total_segundos = 0
     for dia in dias:
+        if dia['entrada'] is None or dia['salida'] is None:
+            continue
         delta = dia['salida'].checked_at - dia['entrada'].checked_at
         total_segundos += delta.total_seconds()
 

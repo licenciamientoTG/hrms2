@@ -42,10 +42,9 @@
         <button type="button" class="btn btn-outline-warning" data-bs-toggle="modal" data-bs-target="#modalDiasFestivos">
             <i class="fa-solid fa-calendar-days me-1"></i> Días Festivos
         </button>
-        <a href="{% url 'vacation_export_csv' %}?estado={{ estado }}&tipo={{ tipo }}&q={{ q }}&company={{ company }}"
-           class="btn btn-success">
+        <button type="button" id="btn-exportar-csv" class="btn btn-success">
             <i class="fa-solid fa-file-csv me-1"></i> Exportar CSV
-        </a>
+        </button>
         <button type="button" id="btn-finalizar-todas" class="btn btn-primary" data-count="{{ authorized_count }}" {% if not authorized_count %}disabled{% endif %}>
             <i class="fa-solid fa-check-double me-1"></i> Finalizar Todas ({{ authorized_count }})
         </button>
@@ -494,6 +493,30 @@
       </div>
       <div class="modal-body p-2 d-flex justify-content-center">
         <div id="calendario-preview-container"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: elegir qué archivo(s) exportar cuando hay varios tipos mezclados -->
+<div class="modal fade" id="modalExportarTipos" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-sm">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h6 class="modal-title mb-0">¿Qué archivos quieres descargar?</h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <p class="text-muted small mb-2">
+          El filtro actual incluye más de un tipo de solicitud y cada uno se descarga en su propio archivo.
+        </p>
+        <div id="export-tipos-checks"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+        <button type="button" id="btn-confirmar-exportar-tipos" class="btn btn-success">
+            <i class="fa-solid fa-download me-1"></i> Descargar
+        </button>
       </div>
     </div>
   </div>
@@ -1081,6 +1104,78 @@ document.addEventListener('DOMContentLoaded', function () {
             });
         });
     }
+});
+</script>
+{% endif %}
+
+{% if role == 'rh' %}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const btnExportar = document.getElementById('btn-exportar-csv');
+    if (!btnExportar) return;
+
+    const urlExportarCsv   = "{% url 'vacation_export_csv' %}";
+    const urlExportarTipos = "{% url 'vacation_export_tipos' %}";
+
+    function filtrosActuales() {
+        const params = new URLSearchParams();
+        params.set('estado', "{{ estado|default:'' }}");
+        params.set('tipo', "{{ tipo|default:'' }}");
+        params.set('q', "{{ q|default:'' }}");
+        params.set('company', "{{ company|default:'' }}");
+        return params;
+    }
+
+    function descargar(url) {
+        const a = document.createElement('a');
+        a.href = url;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+    }
+
+    const modalExportarEl = document.getElementById('modalExportarTipos');
+    const modalExportar    = bootstrap.Modal.getOrCreateInstance(modalExportarEl);
+    const checksContainer  = document.getElementById('export-tipos-checks');
+
+    btnExportar.addEventListener('click', function () {
+        const params = filtrosActuales();
+        fetch(`${urlExportarTipos}?${params.toString()}`)
+            .then(resp => resp.json())
+            .then(data => {
+                const tipos = data.tipos || [];
+                if (tipos.length <= 1) {
+                    descargar(`${urlExportarCsv}?${params.toString()}`);
+                    return;
+                }
+                checksContainer.innerHTML = tipos.map((tipo, i) => `
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" value="${tipo}" id="export-tipo-${i}" checked>
+                        <label class="form-check-label" for="export-tipo-${i}">${tipo}</label>
+                    </div>
+                `).join('');
+                modalExportar.show();
+            })
+            .catch(() => {
+                // Si falla la detección, exportamos directo (el backend ya protege contra mezclar formatos).
+                descargar(`${urlExportarCsv}?${params.toString()}`);
+            });
+    });
+
+    document.getElementById('btn-confirmar-exportar-tipos').addEventListener('click', function () {
+        const seleccionados = Array.from(
+            checksContainer.querySelectorAll('input[type=checkbox]:checked')
+        ).map(cb => cb.value);
+
+        const params = filtrosActuales();
+        seleccionados.forEach((tipo, i) => {
+            const p = new URLSearchParams(params);
+            p.set('solo_tipo', tipo);
+            setTimeout(() => descargar(`${urlExportarCsv}?${p.toString()}`), i * 400);
+        });
+
+        modalExportar.hide();
+    });
 });
 </script>
 {% endif %}

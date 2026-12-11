@@ -1248,8 +1248,24 @@ def _get_week_segments(r):
     return segments
 
 
-@user_passes_test(lambda u: u.is_staff and u.has_perm('vacations.Modulo_vacaciones'))
-def vacation_export_csv(request):
+_ESTADO_TIPO_MAP = {
+    'authorized_vacaciones': ('authorized', 'Vacaciones'),
+    'authorized_permiso':    ('authorized', 'Permiso sin Goce de Sueldo'),
+    'authorized_homeoffice': ('authorized', 'Home Office'),
+}
+
+# Tipos que tienen su propio layout de exportaci\u00f3n; cualquier otro tipo
+# (Descanso m\u00e9dico, D\u00edas de estudio, Licencia por maternidad, etc.) usa
+# el layout gen\u00e9rico (el mismo que Permiso sin Goce de Sueldo / Home Office).
+_SLUG_POR_TIPO = {
+    'Vacaciones': 'vacaciones',
+    'Home Office': 'home_office',
+    'Permiso sin Goce de Sueldo': 'permiso_sin_goce_de_sueldo',
+}
+
+
+def _build_vacation_export_qs(request):
+    """Aplica los filtros de estado/tipo/q/company de la pantalla de exportar."""
     estado  = request.GET.get('estado', '')
     tipo    = request.GET.get('tipo', '')
     q       = request.GET.get('q', '').strip()
@@ -1257,13 +1273,9 @@ def vacation_export_csv(request):
 
     qs = VacationRequest.objects.select_related(
         'user', 'user__employee'
+    ).exclude(
+        tipo_solicitud='Descanso médico'  # por ahora no se procesa este tipo en la exportación
     ).order_by('start_date', 'created_at')
-
-    _ESTADO_TIPO_MAP = {
-        'authorized_vacaciones': ('authorized', 'Vacaciones'),
-        'authorized_permiso':    ('authorized', 'Permiso sin Goce de Sueldo'),
-        'authorized_homeoffice': ('authorized', 'Home Office'),
-    }
 
     if estado in _ESTADO_TIPO_MAP:
         _status, _tipo_forzado = _ESTADO_TIPO_MAP[estado]
@@ -1283,13 +1295,22 @@ def vacation_export_csv(request):
     if company:
         qs = qs.filter(user__employee__company=company)
 
-    dias_inhabiles = set(DiaInhabil.objects.values_list('fecha', flat=True))
+    return qs
 
-    response = HttpResponse(content_type='text/csv; charset=utf-8')
-    response['Content-Disposition'] = 'attachment; filename="vacaciones.csv"'
-    response.write('\ufeff')  # BOM para que Excel abra correctamente con acentos
 
-    writer = csv.writer(response)
+@user_passes_test(lambda u: u.is_staff and u.has_perm('vacations.Modulo_vacaciones'))
+def vacation_export_tipos(request):
+    """
+    Dado el filtro actual, dice qu\u00e9 tipos de solicitud hay realmente.
+    El frontend usa esto para decidir si hace falta preguntar qu\u00e9 archivo(s)
+    descargar, o si puede descargar directo porque solo hay un tipo.
+    """
+    qs = _build_vacation_export_qs(request)
+    tipos = sorted(set(qs.values_list('tipo_solicitud', flat=True)))
+    return JsonResponse({'tipos': tipos})
+
+
+def _write_vacaciones_csv(writer, qs, dias_inhabiles):
     writer.writerow([
         'Empleado',
         'Fecha',
@@ -1317,6 +1338,66 @@ def vacation_export_csv(request):
                 seg_dias,
                 '',
             ])
+
+
+def _write_generic_permiso_csv(writer, qs):
+    """Layout para Permiso sin Goce de Sueldo / Home Office / otros permisos."""
+    writer.writerow([
+        'Empleado',
+        'Fecha',
+        'Dias',
+        'Codigo',
+        'Descrip',
+    ])
+
+    for r in qs:
+        try:
+            emp = r.user.employee
+            num_empleado = emp.employee_number or ''
+        except Exception:
+            num_empleado = ''
+
+        writer.writerow([
+            num_empleado,
+            r.start_date.strftime('%d/%m/%Y'),
+            r.total_days or '',
+            '',  # Codigo: pendiente hasta que n\u00f3minas confirme los c\u00f3digos
+            r.tipo_solicitud,
+        ])
+
+
+@user_passes_test(lambda u: u.is_staff and u.has_perm('vacations.Modulo_vacaciones'))
+def vacation_export_csv(request):
+    solo_tipo = request.GET.get('solo_tipo', '').strip()
+
+    qs = _build_vacation_export_qs(request)
+
+    if solo_tipo:
+        qs = qs.filter(tipo_solicitud=solo_tipo)
+        tipo_export = solo_tipo
+    else:
+        tipos_presentes = sorted(set(qs.values_list('tipo_solicitud', flat=True)))
+        if len(tipos_presentes) <= 1:
+            tipo_export = tipos_presentes[0] if tipos_presentes else 'Vacaciones'
+        else:
+            # Caso borde (sin JS): hay varios tipos mezclados y nadie eligi\u00f3
+            # cu\u00e1l exportar. Para no generar un CSV con columnas mezcladas,
+            # exportamos solo el primero y dejamos los dem\u00e1s fuera.
+            tipo_export = tipos_presentes[0]
+            qs = qs.filter(tipo_solicitud=tipo_export)
+
+    dias_inhabiles = set(DiaInhabil.objects.values_list('fecha', flat=True))
+
+    slug = _SLUG_POR_TIPO.get(tipo_export, 'permiso')
+    response = HttpResponse(content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="{slug}.csv"'
+    response.write('\ufeff')  # BOM para que Excel abra correctamente con acentos
+
+    writer = csv.writer(response)
+    if tipo_export == 'Vacaciones':
+        _write_vacaciones_csv(writer, qs, dias_inhabiles)
+    else:
+        _write_generic_permiso_csv(writer, qs)
 
     return response
 

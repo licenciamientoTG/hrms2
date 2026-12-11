@@ -111,6 +111,11 @@ class IncentivoRegistro(models.Model):
         verbose_name='Monto',
         help_text='Nulo si es solo palomita (ej. Diesel)',
     )
+    es_evaluado = models.BooleanField(
+        default=False,
+        verbose_name='Es evaluado de Mystery',
+        help_text='Marca a la persona visitada en el Mystery Shopper; se conserva aunque el monto quede en $0 por falta',
+    )
     registrado_por = models.ForeignKey(
         User,
         on_delete=models.SET_NULL,

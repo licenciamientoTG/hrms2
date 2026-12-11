@@ -75,6 +75,61 @@ def third_monday_of_november(year: int) -> date:
 #  Home / Dashboard de usuario
 # ==========================
 
+def _proximos_cumpleanieros(today, dias=30, limite=5):
+    """
+    Regresa los próximos empleados activos a cumplir años dentro de la
+    ventana de días indicada, ordenados del más próximo al más lejano.
+    """
+    candidatos = Employee.objects.filter(
+        is_active=True,
+        birth_date__isnull=False,
+    ).select_related("job_position", "station", "department").only(
+        "id", "first_name", "last_name", "birth_date",
+        "job_position__title", "station__name", "department__name",
+    )
+
+    proximos = []
+    for emp in candidatos:
+        try:
+            siguiente = emp.birth_date.replace(year=today.year)
+        except ValueError:
+            # 29 de febrero en año no bisiesto
+            siguiente = emp.birth_date.replace(year=today.year, day=28)
+
+        if siguiente < today:
+            try:
+                siguiente = siguiente.replace(year=today.year + 1)
+            except ValueError:
+                siguiente = siguiente.replace(year=today.year + 1, day=28)
+
+        faltan = (siguiente - today).days
+        if 0 <= faltan <= dias:
+            lugar = emp.station.name if emp.station else (
+                emp.department.name if emp.department else ""
+            )
+            proximos.append({
+                "nombre": f"{emp.first_name} {emp.last_name}".strip(),
+                "puesto": emp.job_position.title if emp.job_position else "",
+                "lugar": lugar,
+                "fecha": siguiente,
+                "faltan": faltan,
+            })
+
+    proximos.sort(key=lambda p: p["faltan"])
+
+    # Un mismo empleado puede tener registros activos en más de una
+    # empresa; no mostrar su cumpleaños repetido en la lista.
+    vistos = set()
+    sin_duplicados = []
+    for p in proximos:
+        clave = (p["nombre"], p["fecha"])
+        if clave not in vistos:
+            vistos.add(clave)
+            sin_duplicados.append(p)
+
+    return sin_duplicados[:limite]
+
+
 @login_required
 def home(request):
     # --- Dashboard de superusuario ---
@@ -89,9 +144,12 @@ def home(request):
             status="published"
         ).order_by("-published_at").first()
 
+        proximos_cumpleanieros = _proximos_cumpleanieros(timezone.localdate())
+
         return render(request, "authapp/home.html", {
             "total_colaboradores": total_colaboradores,
             "ultimo_comunicado": ultimo_comunicado,
+            "proximos_cumpleanieros": proximos_cumpleanieros,
         })
 
     # --- Dashboard de usuario normal ---

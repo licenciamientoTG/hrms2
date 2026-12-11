@@ -38,6 +38,50 @@ def _monto_proporcional_prenomina(employee_number, prenomina_lookup, monto_base,
     return round(monto_base / 6 * dias_trabajados)
 
 
+def _dias_falta_lookup(semana):
+    """Dict employee_number -> dias_falta de la prenómina de esa semana.
+
+    Usado para que gerente/subgerente pierdan el bono ECV si tuvieron
+    falta esa semana (igual que Mistery/Venta), sin tocar el resto del
+    cálculo proporcional (vacaciones/incapacidad no aplican aquí).
+    """
+    try:
+        upload = PrenominaUpload.objects.get(semana=semana)
+    except PrenominaUpload.DoesNotExist:
+        return {}
+    return {
+        r['numero']: float(r['dias_falta'])
+        for r in upload.registros.values('numero', 'dias_falta')
+    }
+
+
+def _estaciones_sin_ecv_por_falta(team_keys, week_start):
+    """Para los reportes ECV que muestran un solo monto por estación
+    (no por empleado): devuelve qué team_keys deben mostrar $0 de bono
+    por falta del titular. Gerente: se quita si el titular tuvo falta.
+    Subgerente: se quita solo si TODOS los subgerentes activos de esa
+    estación tuvieron falta (si hay varios y al menos uno no tuvo, el
+    monto sigue aplicando para ese otro)."""
+    from collections import defaultdict
+    falta_lookup = _dias_falta_lookup(week_start)
+    empleados = Employee.objects.filter(team__in=team_keys, is_active=True).select_related('job_position')
+    gerente_sin_ecv, subgerente_sin_ecv = set(), set()
+    subgerentes_por_team = defaultdict(list)
+    for emp in empleados:
+        titulo = (emp.job_position.title if emp.job_position else '').lower()
+        tk = (emp.team or '').strip()
+        tiene_falta = falta_lookup.get(emp.employee_number, 0) >= 1
+        if 'gerente de estaci' in titulo and 'subgerente' not in titulo:
+            if tiene_falta:
+                gerente_sin_ecv.add(tk)
+        elif 'subgerente de estaci' in titulo:
+            subgerentes_por_team[tk].append(tiene_falta)
+    for tk, faltas in subgerentes_por_team.items():
+        if faltas and all(faltas):
+            subgerente_sin_ecv.add(tk)
+    return gerente_sin_ecv, subgerente_sin_ecv
+
+
 def _parsear_seniority(seniority_raw):
     """Parsea 'DD/MM/YYYY' a date; devuelve None si no es válido."""
     from datetime import datetime
@@ -1325,13 +1369,13 @@ def guardar_prenomina(request):
             e['id']: e['employee_number']
             for e in Employee.objects.values('id', 'employee_number')
         }
-        # Recalcular Mistery
+        # Recalcular Mistery — el evaluado conserva su marca (es_evaluado) pero su
+        # monto también se reduce a 0 si tiene falta, igual que cualquier otro.
         mistery_regs = IncentivoRegistro.objects.filter(tipo='Mistery', fecha=semana)
         for reg in mistery_regs:
-            if reg.monto == cfg.mistery_monto_evaluado:
-                continue  # no tocar al evaluado
+            monto_base = cfg.mistery_monto_evaluado if reg.es_evaluado else cfg.mistery_monto
             monto = _monto_proporcional_prenomina(
-                emp_numbers.get(reg.employee_id, ''), prenomina_lookup, cfg.mistery_monto, check_faltas=True,
+                emp_numbers.get(reg.employee_id, ''), prenomina_lookup, monto_base, check_faltas=True,
             )
             if reg.monto != monto:
                 reg.monto = monto
@@ -2476,7 +2520,11 @@ def sync_mistery_semana(request):
                     fecha=week_start,
                     defaults={'registrado_por': request.user, 'monto': monto},
                 )
-                if not created and obj.monto != cfg.mistery_monto_evaluado:
+                if not created:
+                    if obj.es_evaluado:
+                        monto = _monto_proporcional_prenomina(
+                            emp_numbers.get(emp_id, ''), prenomina_lookup, cfg.mistery_monto_evaluado, check_faltas=True,
+                        )
                     if obj.monto != monto:
                         obj.monto = monto
                         obj.save(update_fields=['monto'])
@@ -2588,12 +2636,11 @@ def mistery_evaluado_json(request):
         except Employee.DoesNotExist:
             return JsonResponse({'ok': True, 'evaluado_emp_id': None})
 
-    cfg = ConfiguracionIncentivos.get()
     evaluado_id = IncentivoRegistro.objects.filter(
         employee_id__in=emp_ids,
         tipo='Mistery',
         fecha=week_start,
-        monto=cfg.mistery_monto_evaluado,
+        es_evaluado=True,
     ).values_list('employee_id', flat=True).first()
 
     return JsonResponse({'ok': True, 'evaluado_emp_id': evaluado_id})
@@ -2659,7 +2706,7 @@ def marcar_evaluado_mistery(request):
         for e in Employee.objects.filter(id__in=emp_ids).values('id', 'employee_number')
     }
 
-    # Resetear todos a monto proporcional según prenómina
+    # Resetear todos a monto proporcional según prenómina y quitar la marca de evaluado
     regs_a_resetear = IncentivoRegistro.objects.filter(
         employee_id__in=emp_ids,
         tipo='Mistery',
@@ -2669,11 +2716,13 @@ def marcar_evaluado_mistery(request):
         monto = _monto_proporcional_prenomina(
             emp_numbers.get(reg.employee_id, ''), prenomina_lookup, cfg.mistery_monto, check_faltas=True,
         )
-        if reg.monto != monto:
+        if reg.monto != monto or reg.es_evaluado:
             reg.monto = monto
-            reg.save(update_fields=['monto'])
+            reg.es_evaluado = False
+            reg.save(update_fields=['monto', 'es_evaluado'])
 
-    # Si se seleccionó un evaluado, asignarle el monto especial
+    # Si se seleccionó un evaluado, marcarlo como tal y asignarle su monto especial,
+    # salvo que tenga falta — en ese caso se le quita igual que a los demás.
     if emp_id:
         try:
             emp_id = int(emp_id)
@@ -2681,11 +2730,14 @@ def marcar_evaluado_mistery(request):
             return JsonResponse({'ok': False, 'error': 'ID inválido'}, status=400)
         if emp_id not in emp_ids:
             return JsonResponse({'ok': False, 'error': 'El empleado no pertenece al equipo'}, status=400)
+        monto_evaluado = _monto_proporcional_prenomina(
+            emp_numbers.get(emp_id, ''), prenomina_lookup, cfg.mistery_monto_evaluado, check_faltas=True,
+        )
         updated = IncentivoRegistro.objects.filter(
             employee_id=emp_id,
             tipo='Mistery',
             fecha=week_start,
-        ).update(monto=cfg.mistery_monto_evaluado)
+        ).update(monto=monto_evaluado, es_evaluado=True)
         if not updated:
             return JsonResponse({'ok': False, 'error': 'El empleado no tiene registro de Mistery esta semana'}, status=400)
 
@@ -2836,15 +2888,17 @@ def desglose_bonos(request):
         station_totales[team_key]['total'] += monto
         emp_totales[emp_id]['total'] += monto
 
-    # ECV (bono de gerente/subgerente) no se guarda en IncentivoRegistro, se calcula al vuelo
+    # ECV (bono de gerente/subgerente) no se guarda en IncentivoRegistro, se calcula al vuelo.
+    # Gerente/subgerente pierden el bono si tuvieron falta esa semana.
     ecv_resultado = _calcular_ecv_semana(fecha_ini)
+    falta_lookup = _dias_falta_lookup(fecha_ini)
     for team_key in STATION_TEAMS:
         est = ecv_resultado.get(team_key)
         if not est:
             continue
         gerente_emp = station_gerente_emp.get(team_key)
         monto_g = int(est.get('bono_gerente') or 0)
-        if gerente_emp and monto_g:
+        if gerente_emp and monto_g and falta_lookup.get(gerente_emp.employee_number, 0) < 1:
             station_totales[team_key]['ECV'] += monto_g
             station_totales[team_key]['total'] += monto_g
             emp_totales[gerente_emp.id]['ECV'] += monto_g
@@ -2852,6 +2906,8 @@ def desglose_bonos(request):
         monto_sg = int(est.get('bono_subgerente') or 0)
         if monto_sg:
             for sub_emp in station_subgerente_emps.get(team_key, []):
+                if falta_lookup.get(sub_emp.employee_number, 0) >= 1:
+                    continue
                 station_totales[team_key]['ECV'] += monto_sg
                 station_totales[team_key]['total'] += monto_sg
                 emp_totales[sub_emp.id]['ECV'] += monto_sg
@@ -2996,6 +3052,12 @@ def exportar_detalle_estacion_excel(request):
 
     emp_totales = defaultdict(_fila_vacia)
     emp_tiene_mistery = set()
+    emp_evaluados = set(
+        IncentivoRegistro.objects
+        .filter(employee_id__in=emp_ids, fecha__range=(week_start, week_end),
+                tipo='Mistery', es_evaluado=True)
+        .values_list('employee_id', flat=True)
+    )
 
     for r in registros:
         emp_id = r['employee_id']
@@ -3047,27 +3109,32 @@ def exportar_detalle_estacion_excel(request):
         elif 'subgerente de estaci' in titulo:
             station_subgerente_emps[team_key].append(emp)
 
+    # Gerente/subgerente pierden el bono ECV si tuvieron falta esa semana.
     ecv_resultado = _calcular_ecv_semana(week_start)
+    falta_lookup = _dias_falta_lookup(week_start)
     for team_key in STATION_TEAMS:
         est = ecv_resultado.get(team_key)
         if not est:
             continue
         gerente_emp = station_gerente_emp.get(team_key)
         monto_g = int(est.get('bono_gerente') or 0)
-        if gerente_emp and monto_g:
+        if gerente_emp and monto_g and falta_lookup.get(gerente_emp.employee_number, 0) < 1:
             emp_totales[gerente_emp.id]['ECV'] += monto_g
             emp_totales[gerente_emp.id]['total'] += monto_g
         monto_sg = int(est.get('bono_subgerente') or 0)
         if monto_sg:
             for sub_emp in station_subgerente_emps.get(team_key, []):
+                if falta_lookup.get(sub_emp.employee_number, 0) >= 1:
+                    continue
                 emp_totales[sub_emp.id]['ECV'] += monto_sg
                 emp_totales[sub_emp.id]['total'] += monto_sg
 
     # Desglose por empleado, con Mistery descompuesto en marcador/pago/descuento:
-    # - "Mistery" (marcador de texto) solo si fue el evaluado (monto == mistery_monto_evaluado).
+    # - "Mistery" (marcador de texto) se basa en es_evaluado, no en el monto —
+    #   así se conserva aunque la falta haya reducido su pago a $0.
     # - "Bono Mystery" es el monto ya guardado (0, mistery_monto o mistery_monto_evaluado).
-    # - "Descuentos" solo aplica si tiene registro de Mistery y NO es el evaluado:
-    #   mistery_monto - monto (0 si se pagó completo, mistery_monto si se redujo a 0 por falta).
+    # - "Descuentos" es la diferencia contra el monto base que le correspondía
+    #   (mistery_monto_evaluado si es el evaluado, mistery_monto si no).
     station_employees = defaultdict(list)
     for emp in employees:
         team_key = emp.team.strip()
@@ -3075,9 +3142,9 @@ def exportar_detalle_estacion_excel(request):
             continue
         t = emp_totales[emp.id]
         if emp.id in emp_tiene_mistery:
-            if t['Mistery'] == cfg.mistery_monto_evaluado:
+            if emp.id in emp_evaluados:
                 mistery_marker = 'Mistery'
-                descuento = 0
+                descuento = max(0, cfg.mistery_monto_evaluado - t['Mistery'])
             else:
                 mistery_marker = ''
                 descuento = max(0, cfg.mistery_monto - t['Mistery'])
@@ -3492,7 +3559,20 @@ def sync_ecv_semana(request):
         return JsonResponse({'ok': False, 'error': 'Fecha inválida'}, status=400)
 
     resultado = _calcular_ecv_semana(week_start)
-    return JsonResponse({'ok': True, 'estaciones': resultado})
+
+    # Gerente/subgerente con falta esa semana no cobran su bono ECV,
+    # aunque la estación sí haya alcanzado el puntaje. Se manda por
+    # employee_id (no por estación) para distinguir entre varios
+    # subgerentes de la misma estación con asistencia distinta.
+    falta_lookup = _dias_falta_lookup(week_start)
+    emp_sin_ecv = {}
+    for emp in Employee.objects.filter(team__in=STATION_TEAMS.keys(), is_active=True).select_related('job_position'):
+        titulo = (emp.job_position.title if emp.job_position else '').lower()
+        if ('gerente de estaci' in titulo or 'subgerente de estaci' in titulo) \
+                and falta_lookup.get(emp.employee_number, 0) >= 1:
+            emp_sin_ecv[str(emp.id)] = True
+
+    return JsonResponse({'ok': True, 'estaciones': resultado, 'emp_sin_ecv': emp_sin_ecv})
 
 
 def _calcular_ecv_semana(week_start):
@@ -3851,6 +3931,8 @@ def exportar_ecv_excel(request):
     if estaciones_filtro:
         filtro_set = {tk for tk in estaciones_filtro.split(',') if tk}
         team_keys = [tk for tk in team_keys if tk in filtro_set]
+
+    gerente_sin_ecv, subgerente_sin_ecv = _estaciones_sin_ecv_por_falta(team_keys, week_start)
 
     hojas_usadas = set()
 
@@ -4334,17 +4416,22 @@ def exportar_ecv_excel(request):
 
         cat_bono = est['categoria_bono'] or est['categoria']
 
+        # Gerente/subgerente con falta esa semana no cobran su bono ECV,
+        # aunque la estación sí haya alcanzado el puntaje.
+        bono_g = 0 if team_key in gerente_sin_ecv else est['bono_gerente']
+        bono_sg = 0 if team_key in subgerente_sin_ecv else est['bono_subgerente']
+
         ws.merge_cells(start_row=5, start_column=10, end_row=5, end_column=13)
         _set(ws, 5, 8, 'Departamento:', font=bold, align=right)
         _set(ws, 5, 10, team_key, fill=FILL_INFO)
-        _set(ws, 5, 15, round(est['bono_gerente'], 2), number_format='"$"#,##0.00', font=white_bold, fill=FILL_BONO, align=center)
+        _set(ws, 5, 15, round(bono_g, 2), number_format='"$"#,##0.00', font=white_bold, fill=FILL_BONO, align=center)
         _set(ws, 5, 16, 'Gerente', font=white_bold, fill=FILL_BONO, align=center)
         _border_outline(ws, 5, 10, 5, 13)
 
         ws.merge_cells(start_row=6, start_column=10, end_row=6, end_column=13)
         _set(ws, 6, 8, 'Estación:', font=bold, align=right)
         _set(ws, 6, 10, nombre, fill=FILL_INFO)
-        _set(ws, 6, 15, round(est['bono_subgerente'], 2), number_format='"$"#,##0.00', font=white_bold, fill=FILL_BONO, align=center)
+        _set(ws, 6, 15, round(bono_sg, 2), number_format='"$"#,##0.00', font=white_bold, fill=FILL_BONO, align=center)
         _set(ws, 6, 16, 'Subgerente', font=white_bold, fill=FILL_BONO, align=center)
         _border_outline(ws, 6, 10, 6, 13)
 
@@ -4549,6 +4636,8 @@ def exportar_ecv_pdf(request):
         filtro_set = {tk for tk in estaciones_filtro.split(',') if tk}
         team_keys = [tk for tk in team_keys if tk in filtro_set]
 
+    gerente_sin_ecv, subgerente_sin_ecv = _estaciones_sin_ecv_por_falta(team_keys, week_start)
+
     # Mismas fuentes que las hojas "Ventas y Mistery" / "Incidencias" /
     # "Faltantes" del Excel ECV, para agregarlas debajo de la tabla de cada
     # estación en vez de como hojas aparte (el PDF es de una sola página por
@@ -4656,10 +4745,14 @@ def exportar_ecv_pdf(request):
         # Mismos campos y orden que las filas 3/5/6 del Excel ECV: Periodo
         # Evaluado arriba; Departamento (team_key) + Bono Gerente y Estación
         # (nombre) + Bono Subgerente debajo, en la misma fila cada par.
+        # Gerente/subgerente con falta esa semana no cobran su bono ECV,
+        # aunque la estación sí haya alcanzado el puntaje.
+        bono_g = 0 if team_key in gerente_sin_ecv else est['bono_gerente']
+        bono_sg = 0 if team_key in subgerente_sin_ecv else est['bono_subgerente']
         info_tbl = Table([
             ['Periodo Evaluado:', f'Semana: {semana_num}', '', ''],
-            ['Departamento:', team_key, 'Bono Gerente', f"${est['bono_gerente']:,.2f}"],
-            ['Estación:', nombre, 'Bono Subgerente', f"${est['bono_subgerente']:,.2f}"],
+            ['Departamento:', team_key, 'Bono Gerente', f"${bono_g:,.2f}"],
+            ['Estación:', nombre, 'Bono Subgerente', f"${bono_sg:,.2f}"],
         ], colWidths=[100, 250, 130, 220])
         info_tbl.setStyle(TableStyle([
             ('FONTNAME', (0, 0), (0, -1), 'Helvetica-Bold'),
@@ -5024,7 +5117,9 @@ def exportar_layout_incentivos(request):
     razon_social_filtro = request.GET.get('razon_social')
     if razon_social_filtro:
         from stations.models import Station
-        razones_set = {rs for rs in razon_social_filtro.split(',') if rs}
+        # '||' como separador: los nombres de razón social pueden traer comas
+        # propias (ej. "Díaz Gas, S.A. De C.V."), así que ',' no sirve aquí.
+        razones_set = {rs for rs in razon_social_filtro.split('||') if rs}
         team_keys_razon_social = set(
             Station.objects
             .filter(team_key__in=team_keys, razon_social__in=razones_set)
@@ -5096,7 +5191,9 @@ def exportar_layout_incentivos(request):
         elif 'subgerente de estaci' in titulo:
             subgerentes_por_team[tk].append(emp.id)
 
+    # Gerente/subgerente pierden el bono ECV si tuvieron falta esa semana.
     ecv_resultado = _calcular_ecv_semana(week_start)
+    falta_lookup = _dias_falta_lookup(week_start)
     for team_key in team_keys:
         est = ecv_resultado.get(team_key)
         if not est:
@@ -5106,12 +5203,12 @@ def exportar_layout_incentivos(request):
         if bono_gerente > 0:
             for emp_id in gerentes_por_team.get(team_key, []):
                 numero = emp_numero.get(emp_id)
-                if numero:
+                if numero and falta_lookup.get(numero, 0) < 1:
                     filas.append((CONCEPTO_ECV_GERENTES, int(bono_gerente), numero))
         if bono_subgerente > 0:
             for emp_id in subgerentes_por_team.get(team_key, []):
                 numero = emp_numero.get(emp_id)
-                if numero:
+                if numero and falta_lookup.get(numero, 0) < 1:
                     filas.append((CONCEPTO_ECV_GERENTES, int(bono_subgerente), numero))
 
     filas.sort(key=lambda f: (f[0], f[2]))

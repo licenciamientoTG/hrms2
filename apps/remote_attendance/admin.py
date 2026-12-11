@@ -13,9 +13,9 @@ class CheckLocationAdmin(admin.ModelAdmin):
 @admin.register(RemoteCheck)
 class RemoteCheckAdmin(admin.ModelAdmin):
     list_display = (
-        'employee', 'checked_at', 'matched_location', 'is_out_of_range',
+        'employee', 'tipo', 'checked_at', 'matched_location', 'is_out_of_range',
         'distance_meters', 'week_number', 'iso_year',
     )
-    list_filter = ('is_out_of_range', 'matched_location', 'iso_year', 'week_number')
+    list_filter = ('tipo', 'is_out_of_range', 'matched_location', 'iso_year', 'week_number')
     search_fields = ('employee__first_name', 'employee__last_name', 'employee__employee_number')
     date_hierarchy = 'checked_at'

@@ -112,13 +112,35 @@
       {% endif %}
     </div>
 
-    <!-- Últimas notificaciones -->
+    <!-- Próximos cumpleañeros -->
     <div class="col-md-6">
-      <h5>Últimas notificaciones</h5>
-      <div class="notification-card">
-        <p><strong>Título de notificación</strong><br>Descripción de la notificación.<br><small>Hoy 9:11 hrs</small></p>
-      </div>
-      <!-- Puedes repetir más notificaciones -->
+      <h5>Próximos cumpleañeros</h5>
+      {% if proximos_cumpleanieros %}
+        <div class="notification-card">
+          {% for persona in proximos_cumpleanieros %}
+            <p class="{% if not forloop.last %}mb-2{% else %}mb-0{% endif %}">
+              <strong>{{ persona.nombre }}</strong><br>
+              {% if persona.puesto %}
+                <small class="text-muted">{{ persona.puesto }}{% if persona.lugar %} / {{ persona.lugar }}{% endif %}</small><br>
+              {% elif persona.lugar %}
+                <small class="text-muted">{{ persona.lugar }}</small><br>
+              {% endif %}
+              {% if persona.faltan == 0 %}
+                <span class="text-success">🎉 Hoy es su cumpleaños</span>
+              {% elif persona.faltan == 1 %}
+                Mañana
+              {% else %}
+                {{ persona.fecha|date:"d \d\e F" }}
+              {% endif %}
+            </p>
+            {% if not forloop.last %}<hr class="my-2">{% endif %}
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="notification-card">
+          <p class="text-muted">No hay cumpleaños próximos.</p>
+        </div>
+      {% endif %}
     </div>
   </div>
 </div>
