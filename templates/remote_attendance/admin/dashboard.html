@@ -20,6 +20,8 @@
   background-position: center;
   opacity: 0.85;
 }
+.fila-checada:hover { background-color: rgba(13, 110, 253, 0.08); }
+.fila-checada.seleccionada { background-color: rgba(13, 110, 253, 0.2) !important; }
 </style>
 {% endblock %}
 
@@ -58,6 +60,7 @@
 <div class="card mb-4">
   <div class="card-body">
     <h5 class="mb-3">Mapa de checadas</h5>
+    <p class="text-muted small mb-2">Selecciona una fila de la tabla para ver esa checada en el mapa.</p>
     <div id="mapa-asistencia"></div>
   </div>
 </div>
@@ -73,7 +76,7 @@
       </thead>
       <tbody>
         {% for c in checks %}
-          <tr>
+          <tr class="fila-checada" data-idx="{{ forloop.counter0 }}" style="cursor: pointer;">
             <td>{{ c.employee.company }}</td>
             <td>{{ c.employee }}</td>
             <td>{{ c.checked_at|date:"Y-m-d" }}</td>
@@ -186,23 +189,38 @@
 
   mapa.on('move zoom', actualizarIndicadoresBorde);
 
-  checks.forEach((c) => {
-    const marker = L.circleMarker([c.lat, c.lng], {
-      radius: 6,
-      color: c.fuera_de_rango ? '#dc3545' : '#198754',
-      fillOpacity: 0.9,
-    }).addTo(mapa);
-    marker.bindPopup(
-      `<strong>${c.employee}</strong><br>${c.checked_at}<br>` +
-      `${c.location ? c.location : 'Fuera de rango'}${c.distance != null ? ' (' + c.distance + ' m)' : ''}`
-    );
-    bounds.push([c.lat, c.lng]);
-  });
-
   if (bounds.length) {
     mapa.fitBounds(bounds, { padding: [20, 20] });
   }
   actualizarIndicadoresBorde();
+
+  let marcadorSeleccionado = null;
+  let filaSeleccionada = null;
+
+  document.querySelectorAll('.fila-checada').forEach((fila) => {
+    fila.addEventListener('click', () => {
+      const c = checks[parseInt(fila.dataset.idx, 10)];
+      if (!c) return;
+
+      if (filaSeleccionada) filaSeleccionada.classList.remove('seleccionada');
+      fila.classList.add('seleccionada');
+      filaSeleccionada = fila;
+
+      if (marcadorSeleccionado) mapa.removeLayer(marcadorSeleccionado);
+      marcadorSeleccionado = L.circleMarker([c.lat, c.lng], {
+        radius: 8,
+        color: c.fuera_de_rango ? '#dc3545' : '#198754',
+        fillOpacity: 0.9,
+      }).addTo(mapa);
+      marcadorSeleccionado.bindPopup(
+        `<strong>${c.employee}</strong><br>${c.checked_at}<br>` +
+        `${c.location ? c.location : 'Fuera de rango'}${c.distance != null ? ' (' + c.distance + ' m)' : ''}`
+      ).openPopup();
+
+      mapa.setView([c.lat, c.lng], 15);
+      actualizarIndicadoresBorde();
+    });
+  });
 })();
 </script>
 {% endblock %}

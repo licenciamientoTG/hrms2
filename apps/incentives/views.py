@@ -2668,8 +2668,12 @@ def marcar_evaluado_mistery(request):
     except ValueError:
         return JsonResponse({'ok': False, 'error': 'Fecha inválida'}, status=400)
 
+    # Semana cerrada: solo admin/nóminas puede corregir al evaluado (y debe indicar la estación)
     if SemanaCerrada.objects.filter(week_start=week_start).exists():
-        return JsonResponse({'ok': False, 'error': 'Semana cerrada', 'cerrada': True}, status=403)
+        if rol != 'admin':
+            return JsonResponse({'ok': False, 'error': 'Semana cerrada', 'cerrada': True}, status=403)
+        if not team_key:
+            return JsonResponse({'ok': False, 'error': 'Falta estación'}, status=400)
 
     if rol in ('admin', 'zona') and team_key:
         emp_ids = list(

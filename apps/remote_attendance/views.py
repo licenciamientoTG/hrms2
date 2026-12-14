@@ -161,7 +161,7 @@ def remote_attendance_dashboard_admin(request):
 
     checks = []
     for empleado_id in orden_empleados:
-        checks.extend(sorted(por_empleado[empleado_id], key=lambda c: c.checked_at))
+        checks.extend(sorted(por_empleado[empleado_id], key=lambda c: c.checked_at, reverse=True))
 
     checks_json = json.dumps([
         {
