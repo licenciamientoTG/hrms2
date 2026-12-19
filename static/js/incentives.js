@@ -1398,11 +1398,16 @@ document.addEventListener('DOMContentLoaded', function () {
   }
 
   // Selectores de evaluado Mistery (admin — uno por estación)
-  if (typeof PERIODO_CERRADO !== 'undefined' && !PERIODO_CERRADO) {
+  var evaluadoCerradoEditable = (typeof EVALUADO_EDITABLE_CERRADO !== 'undefined' && EVALUADO_EDITABLE_CERRADO);
+  if (typeof PERIODO_CERRADO !== 'undefined' && (!PERIODO_CERRADO || evaluadoCerradoEditable)) {
     document.querySelectorAll('.mistery-evaluado-admin-select').forEach(function(sel) {
+      sel.dataset.prev = sel.value;
+      sel.addEventListener('focus', function() { this.dataset.prev = this.value; });
       sel.addEventListener('change', function() {
+        var selEl   = this;
         var teamKey = this.dataset.teamKey;
         var empId   = this.value || null;
+        var guardar = function() {
         fetch('/incentives/marcar-evaluado-mistery/', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCsrf() },
@@ -1412,8 +1417,10 @@ document.addEventListener('DOMContentLoaded', function () {
         .then(function(data) {
           if (!data.ok) {
             Swal.fire({ icon: 'error', title: 'Error', text: data.error || 'No se pudo guardar', confirmButtonColor: '#0d6efd' });
+            selEl.value = selEl.dataset.prev || '';
             return;
           }
+          selEl.dataset.prev = selEl.value;
           // Refrescar badges de empleados expandidos en esa estación
           var detailRow = document.querySelector('.incentives-detail-row[data-team-key="' + teamKey + '"]');
           if (!detailRow) return;
@@ -1432,7 +1439,27 @@ document.addEventListener('DOMContentLoaded', function () {
         })
         .catch(function() {
           Swal.fire({ icon: 'error', title: 'Error', text: 'Error de conexión', confirmButtonColor: '#0d6efd' });
+          selEl.value = selEl.dataset.prev || '';
         });
+        };
+
+        if (PERIODO_CERRADO) {
+          var nombre = empId ? selEl.options[selEl.selectedIndex].text : 'nadie (sin asignar)';
+          Swal.fire({
+            icon: 'warning',
+            title: 'Semana cerrada',
+            html: 'Vas a cambiar el evaluado Mistery de <b>' + teamKey + '</b> a <b>' + nombre + '</b>.<br>' +
+                  'Si ya se descargó la nómina o el ECV de esta semana, habrá que volver a generarlos.',
+            showCancelButton: true,
+            confirmButtonText: 'Sí, cambiar',
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#0d6efd',
+          }).then(function(res) {
+            if (res.isConfirmed) { guardar(); } else { selEl.value = selEl.dataset.prev || ''; }
+          });
+        } else {
+          guardar();
+        }
       });
     });
   }

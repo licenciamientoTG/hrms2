@@ -1,3 +1,4 @@
+from datetime import timedelta
 from decimal import Decimal
 from math import asin, cos, radians, sin, sqrt
 
@@ -7,6 +8,7 @@ from .models import CheckLocation, RemoteCheck
 
 EARTH_RADIUS_METERS = 6371000
 WEEKLY_HOURS_CAP = Decimal('46')
+JORNADA_HORAS = 10
 
 
 def haversine_meters(lat1, lon1, lat2, lon2):
@@ -85,6 +87,55 @@ def estado_checada(employee):
         }
 
     return {'tipo': 'entrada', 'bloqueado': False, 'motivo': ''}
+
+
+def cerrar_turnos_vencidos(ahora=None):
+    """Cierra solos los turnos abiertos cuya jornada de 10 horas ya se cumplió
+    sin que el empleado haya checado salida, generando una salida automática.
+
+    El corte se calcula por horas transcurridas desde la entrada (no por una
+    hora fija del reloj como medianoche), para no cortar de más un turno que
+    cruce la medianoche si algún día hay entradas después de las 2pm.
+
+    Si el empleado sí llegó a checar salida real (aunque sea después de las
+    10 horas), ese turno ya no es "el último" abierto y no se toca aquí.
+    """
+    ahora = ahora or timezone.now()
+    limite = ahora - timedelta(hours=JORNADA_HORAS)
+
+    candidatas = (
+        RemoteCheck.objects.filter(tipo='entrada', checked_at__lte=limite)
+        .select_related('employee', 'matched_location')
+        .order_by('employee_id', '-checked_at')
+    )
+
+    cerrados = []
+    vistos = set()
+    for entrada in candidatas:
+        if entrada.employee_id in vistos:
+            continue
+        vistos.add(entrada.employee_id)
+
+        turno_sigue_abierto = not RemoteCheck.objects.filter(
+            employee_id=entrada.employee_id, checked_at__gt=entrada.checked_at,
+        ).exists()
+        if not turno_sigue_abierto:
+            continue
+
+        salida = RemoteCheck.objects.create(
+            employee=entrada.employee,
+            tipo='salida',
+            checked_at=entrada.checked_at + timedelta(hours=JORNADA_HORAS),
+            latitude=entrada.latitude,
+            longitude=entrada.longitude,
+            matched_location=entrada.matched_location,
+            distance_meters=entrada.distance_meters,
+            is_out_of_range=entrada.is_out_of_range,
+            is_automatic=True,
+        )
+        cerrados.append(salida)
+
+    return cerrados
 
 
 def agrupar_entrada_salida(checks):

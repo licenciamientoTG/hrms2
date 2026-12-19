@@ -91,11 +91,11 @@
       <div class="d-flex align-items-center gap-2">
         {% if not es_solo_lectura and not periodo_cerrado and week_start == semana_a_revisar %}
         <button id="btn-capturar-faltantes-f8" class="btn btn-outline-primary btn-sm" type="button"
-                title="Capturar faltantes ahora de F8 FALTANTES (Respuestas)">
+                title="Capturar faltantes ahora de F8 FALTANTES (corre automáticamente los lunes a las 11am)">
           <i class="fas fa-cloud-download-alt"></i>
         </button>
         <button id="btn-capturar-incidencias-gmail" class="btn btn-outline-primary btn-sm" type="button"
-                title="Capturar incidencias ahora (si ya lo subieron, sin esperar al cron del lunes a la 1:00 pm)">
+                title="Capturar incidencias ahora de correo (corre automáticamente los lunes a la 1:00pm)">
           <i class="fas fa-envelope-open-text"></i>
         </button>
         {% endif %}
@@ -159,7 +159,7 @@
                           style="width:auto; min-width:230px;"
                           data-team-key="{{ item.team_key }}"
                           data-dept-id="{{ forloop.counter }}"
-                          {% if periodo_cerrado %}disabled{% endif %}>
+                          {% if periodo_cerrado and es_operaciones %}disabled{% endif %}>
                     <option value="">— Sin asignar —</option>
                     {% for emp in item.employees %}
                     <option value="{{ emp.id }}">{{ emp.last_name }} {{ emp.first_name }}</option>
@@ -391,6 +391,8 @@
     var ESTACIONES_CON_CAPTURA = {{ estaciones_con_captura }};
     var TOTAL_ESTACIONES = {{ total_estaciones }};
     var PERIODO_CERRADO = {{ periodo_cerrado|yesno:"true,false" }};
+    // Admin/nóminas puede corregir el evaluado Mistery aun con la semana cerrada (operaciones no)
+    var EVALUADO_EDITABLE_CERRADO = {{ es_operaciones|yesno:"false,true" }};
     var CFG_DIESEL_POR_DIA = {{ cfg.diesel_por_dia }};
     var CFG_DIESEL_MAX_DIAS = {{ cfg.diesel_max_dias }};
     var CFG_ENC_PRIMER_DIA = {{ cfg.encargado_primer_dia }};

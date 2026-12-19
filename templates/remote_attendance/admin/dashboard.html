@@ -20,6 +20,10 @@
   background-position: center;
   opacity: 0.85;
 }
+.fila-checada:hover { background-color: rgba(13, 110, 253, 0.08); }
+.fila-checada.seleccionada { background-color: rgba(13, 110, 253, 0.2) !important; }
+.fila-turno-oscuro { background-color: #dee2e6; }
+.fila-turno-claro { background-color: #ffffff; }
 </style>
 {% endblock %}
 
@@ -27,68 +31,54 @@
 
 <div class="card mb-4">
   <div class="card-body">
-    <form method="get" class="row g-2 align-items-end">
+    <div class="row g-2 align-items-end">
       <div class="col-auto">
-        <label class="form-label">Empresa</label>
-        <select name="company" class="form-select">
+        <label class="form-label">Empresa de empleados</label>
+        <select name="company" id="select-empresa" class="form-select">
           <option value="">Todas</option>
           {% for empresa in empresas %}
             <option value="{{ empresa }}" {% if empresa == empresa_sel %}selected{% endif %}>{{ empresa }}</option>
           {% endfor %}
         </select>
       </div>
-      <div class="col-auto">
-        <label class="form-label">Desde</label>
-        <input type="date" name="fecha_inicio" value="{{ fecha_inicio }}" class="form-control">
-      </div>
-      <div class="col-auto">
-        <label class="form-label">Hasta</label>
-        <input type="date" name="fecha_fin" value="{{ fecha_fin }}" class="form-control">
-      </div>
-      <div class="col-auto">
-        <button type="submit" class="btn btn-primary">Filtrar</button>
-        <a class="btn btn-outline-success" href="{% url 'exportar_checadas_excel' %}?company={{ empresa_sel }}&fecha_inicio={{ fecha_inicio }}&fecha_fin={{ fecha_fin }}">
-          <i class="fa-solid fa-file-excel"></i> Exportar
-        </a>
-      </div>
-    </form>
+    </div>
   </div>
 </div>
 
 <div class="card mb-4">
   <div class="card-body">
     <h5 class="mb-3">Mapa de checadas</h5>
+    <p class="text-muted small mb-2">Selecciona una fila de la tabla para ver esa checada en el mapa.</p>
     <div id="mapa-asistencia"></div>
   </div>
 </div>
 
 <div class="card mb-4">
   <div class="card-body">
-    <table class="table table-striped table-sm">
-      <thead>
-        <tr>
-          <th>Empresa</th><th>Empleado</th><th>Fecha</th><th>Hora</th>
-          <th>Semana</th><th>Ubicación</th><th>Distancia (m)</th><th>Fuera de rango</th><th>Motivo</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for c in checks %}
-          <tr>
-            <td>{{ c.employee.company }}</td>
-            <td>{{ c.employee }}</td>
-            <td>{{ c.checked_at|date:"Y-m-d" }}</td>
-            <td>{{ c.checked_at|date:"h:i:s A" }}</td>
-            <td>{{ c.week_number }}</td>
-            <td>{{ c.matched_location.name|default:"—" }}</td>
-            <td>{{ c.distance_meters|default:"—" }}</td>
-            <td>{% if c.is_out_of_range %}<span class="badge bg-warning text-dark">Sí</span>{% else %}No{% endif %}</td>
-            <td>{{ c.reason }}</td>
-          </tr>
-        {% empty %}
-          <tr><td colspan="9" class="text-center text-muted">Sin checadas en este rango.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
+    <form id="form-filtro-checadas" method="get" class="row g-2 align-items-end mb-3">
+      <div class="col-auto">
+        <label class="form-label">Día</label>
+        <div class="input-group">
+          <a id="flecha-dia-anterior" class="btn btn-outline-secondary nav-dia" href="?company={{ empresa_sel }}&dia={{ dia_anterior }}" data-dia="{{ dia_anterior }}" title="Día anterior">
+            <i class="fa-solid fa-chevron-left"></i>
+          </a>
+          <input type="date" name="dia" id="input-dia" value="{{ dia }}" class="form-control">
+          <a id="flecha-dia-siguiente" class="btn btn-outline-secondary nav-dia {% if dia_siguiente > hoy %}disabled{% endif %}" href="?company={{ empresa_sel }}&dia={{ dia_siguiente }}" data-dia="{{ dia_siguiente }}" title="Día siguiente">
+            <i class="fa-solid fa-chevron-right"></i>
+          </a>
+        </div>
+      </div>
+      <div class="col-auto">
+        <button type="submit" class="btn btn-primary">Ver</button>
+        <a id="link-exportar" class="btn btn-outline-success" href="{% url 'exportar_checadas_excel' %}?company={{ empresa_sel }}&fecha_inicio={{ dia }}&fecha_fin={{ dia }}">
+          <i class="fa-solid fa-file-excel"></i> Exportar este día
+        </a>
+      </div>
+    </form>
+
+    <div id="contenedor-tabla-checadas">
+      {% include 'remote_attendance/admin/_tabla.html' %}
+    </div>
   </div>
 </div>
 
@@ -99,7 +89,7 @@
 <script>
 (() => {
   const geocercas = {{ geocercas_json|safe }};
-  const checks = {{ checks_json|safe }};
+  let checks = {{ checks_json|safe }};
   const logoUrl = '{% static "template/img/logos/logo_sencillo.png" %}';
   const logoIcon = L.icon({
     iconUrl: logoUrl,
@@ -186,23 +176,102 @@
 
   mapa.on('move zoom', actualizarIndicadoresBorde);
 
-  checks.forEach((c) => {
-    const marker = L.circleMarker([c.lat, c.lng], {
-      radius: 6,
-      color: c.fuera_de_rango ? '#dc3545' : '#198754',
-      fillOpacity: 0.9,
-    }).addTo(mapa);
-    marker.bindPopup(
-      `<strong>${c.employee}</strong><br>${c.checked_at}<br>` +
-      `${c.location ? c.location : 'Fuera de rango'}${c.distance != null ? ' (' + c.distance + ' m)' : ''}`
-    );
-    bounds.push([c.lat, c.lng]);
-  });
-
   if (bounds.length) {
     mapa.fitBounds(bounds, { padding: [20, 20] });
   }
   actualizarIndicadoresBorde();
+
+  let marcadorSeleccionado = null;
+  let filaSeleccionada = null;
+
+  function enlazarFilas() {
+    filaSeleccionada = null;
+    if (marcadorSeleccionado) {
+      mapa.removeLayer(marcadorSeleccionado);
+      marcadorSeleccionado = null;
+    }
+    document.querySelectorAll('.fila-checada').forEach((fila) => {
+      fila.addEventListener('click', () => {
+        const c = checks[parseInt(fila.dataset.idx, 10)];
+        if (!c) return;
+
+        if (filaSeleccionada) filaSeleccionada.classList.remove('seleccionada');
+        fila.classList.add('seleccionada');
+        filaSeleccionada = fila;
+
+        if (marcadorSeleccionado) mapa.removeLayer(marcadorSeleccionado);
+        marcadorSeleccionado = L.circleMarker([c.lat, c.lng], {
+          radius: 8,
+          color: c.fuera_de_rango ? '#dc3545' : '#198754',
+          fillOpacity: 0.9,
+        }).addTo(mapa);
+        marcadorSeleccionado.bindPopup(
+          `<strong>${c.employee}</strong> (${c.tipo})<br>${c.checked_at}<br>` +
+          `${c.location ? c.location : 'Fuera de rango'}${c.distance != null ? ' (' + c.distance + ' m)' : ''}`
+        ).openPopup();
+
+        mapa.setView([c.lat, c.lng], 15);
+        actualizarIndicadoresBorde();
+      });
+    });
+  }
+
+  enlazarFilas();
+
+  // --- Navegación por día sin recargar la página ---
+  const form = document.getElementById('form-filtro-checadas');
+  const inputDia = document.getElementById('input-dia');
+  const selectEmpresa = document.getElementById('select-empresa');
+  const contenedorTabla = document.getElementById('contenedor-tabla-checadas');
+  const linkExportar = document.getElementById('link-exportar');
+  const flechaAnterior = document.getElementById('flecha-dia-anterior');
+  const flechaSiguiente = document.getElementById('flecha-dia-siguiente');
+  const exportarUrlBase = '{% url "exportar_checadas_excel" %}';
+
+  async function cargarDia(dia, empresa) {
+    const params = new URLSearchParams({ company: empresa || '', dia: dia || '' });
+    const url = `${window.location.pathname}?${params.toString()}`;
+    const resp = await fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+    if (!resp.ok) return;
+    const data = await resp.json();
+
+    contenedorTabla.innerHTML = data.tabla_html;
+    checks = data.checks_json;
+    enlazarFilas();
+
+    inputDia.value = data.dia;
+
+    flechaAnterior.href = `?company=${empresa || ''}&dia=${data.dia_anterior}`;
+    flechaAnterior.dataset.dia = data.dia_anterior;
+
+    flechaSiguiente.href = `?company=${empresa || ''}&dia=${data.dia_siguiente}`;
+    flechaSiguiente.dataset.dia = data.dia_siguiente;
+    flechaSiguiente.classList.toggle('disabled', data.dia_siguiente > data.hoy);
+
+    linkExportar.href = `${exportarUrlBase}?company=${empresa || ''}&fecha_inicio=${data.dia}&fecha_fin=${data.dia}`;
+
+    history.pushState({}, '', url);
+  }
+
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    cargarDia(inputDia.value, selectEmpresa.value);
+  });
+
+  selectEmpresa.addEventListener('change', () => cargarDia(inputDia.value, selectEmpresa.value));
+
+  document.querySelectorAll('.nav-dia').forEach((enlace) => {
+    enlace.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      if (enlace.classList.contains('disabled')) return;
+      cargarDia(enlace.dataset.dia, selectEmpresa.value);
+    });
+  });
+
+  window.addEventListener('popstate', () => {
+    const params = new URLSearchParams(window.location.search);
+    cargarDia(params.get('dia') || inputDia.value, params.get('company') || '');
+  });
 })();
 </script>
 {% endblock %}

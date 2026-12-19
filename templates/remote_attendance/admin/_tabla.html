@@ -1,0 +1,35 @@
+{% load static %}
+<table class="table table-sm">
+  <thead>
+    <tr>
+      <th>Empresa</th><th>Empleado</th><th>Fecha</th><th>Hora</th><th>Tipo</th>
+      <th>Semana</th><th>Ubicación</th><th>Distancia (m)</th><th>Fuera de rango</th><th>Motivo</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for c in checks %}
+      <tr class="fila-checada {% if c.fila_oscura %}fila-turno-oscuro{% else %}fila-turno-claro{% endif %}" data-idx="{{ forloop.counter0 }}" style="cursor: pointer;">
+        <td>{{ c.employee.company }}</td>
+        <td>{{ c.employee }}</td>
+        <td>{{ c.checked_at|date:"Y-m-d" }}</td>
+        <td>{{ c.checked_at|date:"h:i:s A" }}</td>
+        <td>
+          {% if c.tipo == 'entrada' %}
+            <span class="badge bg-success">Entrada</span>
+          {% elif c.is_automatic %}
+            <span class="badge bg-warning text-dark" title="El empleado no checó salida; el sistema la cerró a las 10 horas de su entrada.">Salida automática</span>
+          {% else %}
+            <span class="badge bg-secondary">Salida</span>
+          {% endif %}
+        </td>
+        <td>{{ c.week_number }}</td>
+        <td>{{ c.matched_location.name|default:"—" }}</td>
+        <td>{{ c.distance_meters|default:"—" }}</td>
+        <td>{% if c.is_out_of_range %}<span class="badge bg-warning text-dark">Sí</span>{% else %}No{% endif %}</td>
+        <td>{{ c.reason }}</td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="10" class="text-center text-muted">Sin checadas este día.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
