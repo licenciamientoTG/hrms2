@@ -78,6 +78,10 @@ class RemoteCheck(models.Model):
     )
     is_out_of_range = models.BooleanField('Fuera de rango', default=False)
     reason = models.TextField('Motivo (fuera de rango)', blank=True)
+    is_automatic = models.BooleanField(
+        'Generada automáticamente', default=False,
+        help_text='Salida que el sistema cerró solo porque el empleado no checó tras 10 horas de su entrada.',
+    )
 
     iso_year = models.PositiveSmallIntegerField(editable=False)
     week_number = models.PositiveSmallIntegerField('Semana', editable=False)
