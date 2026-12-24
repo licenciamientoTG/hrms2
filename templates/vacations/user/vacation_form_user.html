@@ -91,7 +91,11 @@
           <p class="muted-70">Solicita días de descanso por vacaciones.</p>
         </div>
         <div class="form-actions">
-          <a class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#modalVacacion">Solicitar</a>
+          {% if solicitudes_habilitadas %}
+            <a class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#modalVacacion">Solicitar</a>
+          {% else %}
+            <span class="badge bg-secondary">No disponible</span>
+          {% endif %}
         </div>
       </div>
 
@@ -103,7 +107,11 @@
           <p class="muted-70">Solicita trabajar desde casa.</p>
         </div>
         <div class="form-actions">
-          <a class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#modalHomeOffice">Solicitar</a>
+          {% if solicitudes_habilitadas %}
+            <a class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#modalHomeOffice">Solicitar</a>
+          {% else %}
+            <span class="badge bg-secondary">No disponible</span>
+          {% endif %}
         </div>
       </div>
 
@@ -115,7 +123,11 @@
           <p class="muted-70">Solicita un permiso de ausencia sin remuneración.</p>
         </div>
         <div class="form-actions">
-          <a class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#modalPermisoSinGoce">Solicitar</a>
+          {% if solicitudes_habilitadas %}
+            <a class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#modalPermisoSinGoce">Solicitar</a>
+          {% else %}
+            <span class="badge bg-secondary">No disponible</span>
+          {% endif %}
         </div>
       </div>
 

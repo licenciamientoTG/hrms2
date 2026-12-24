@@ -213,8 +213,17 @@ def vacation_dashboard(request):
 # ==========================================
 # 2. VISTA DE USUARIO (SOLICITANTE)
 # ==========================================
+# Interruptor para habilitar/deshabilitar nuevas solicitudes
+# (Vacaciones, Home Office y Permiso sin Goce de Sueldo).
+SOLICITUDES_HABILITADAS = False
+
+
 @login_required
 def vacation_form_user(request):
+    if request.method == 'POST' and not SOLICITUDES_HABILITADAS:
+        messages.error(request, 'Por el momento no es posible registrar nuevas solicitudes.')
+        return redirect('vacation_form_user')
+
     if request.method == 'POST':
         tipo = request.POST.get('tipo_solicitud')
         observaciones = request.POST.get('observaciones', '').strip()
@@ -516,6 +525,7 @@ def vacation_form_user(request):
         'is_manager': soy_jefe,
         'es_jefe_zona': es_jefe_zona,
         'es_aqua': es_aqua,
+        'solicitudes_habilitadas': SOLICITUDES_HABILITADAS,
         'enviada_a': enviada_a,
         'puesto_lider': puesto_lider,
         'correo_lider': correo_lider,
