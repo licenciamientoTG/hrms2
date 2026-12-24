@@ -100,7 +100,7 @@
         data-es-subgerente="1"
         style="background-color:#e0f2fe; color:#0c4a6e; font-weight:500;"
       >{{ emp.last_name }} {{ emp.first_name }} — {{ emp.job_position.title|default:"—" }}</option>
-      {% elif 'gerente de estaci' in title or 'gerente de estacion' in title %}
+      {% elif 'gerente de estaci' in title or 'gerente de estacion' in title or 'gerente de unidad de negocio' in title %}
       <option
         value="{{ emp.id }}"
         data-nombre="{{ emp.last_name }} {{ emp.first_name }}"

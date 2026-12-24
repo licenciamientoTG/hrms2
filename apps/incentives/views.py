@@ -14,7 +14,6 @@ logger = logging.getLogger(__name__)
 
 # Puestos que no aplican para incentivos aunque estén en una estación
 PUESTOS_EXCLUIDOS_INCENTIVOS = (
-    'Gerente de Unidad de Negocio',
     'Operador',
     'Auxiliar De Limpieza',
 )
@@ -71,7 +70,7 @@ def _estaciones_sin_ecv_por_falta(team_keys, week_start):
         titulo = (emp.job_position.title if emp.job_position else '').lower()
         tk = (emp.team or '').strip()
         tiene_falta = falta_lookup.get(emp.employee_number, 0) >= 1
-        if 'gerente de estaci' in titulo and 'subgerente' not in titulo:
+        if ('gerente de estaci' in titulo or 'gerente de unidad de negocio' in titulo) and 'subgerente' not in titulo:
             if tiene_falta:
                 gerente_sin_ecv.add(tk)
         elif 'subgerente de estaci' in titulo:
@@ -298,7 +297,7 @@ def _get_rol_incentivos(user):
             return 'admin'
         if 'jefe de zona' in titulo_lower:
             return 'zona'
-        if 'gerente de estaci' in titulo_lower or 'subgerente de estaci' in titulo_lower:
+        if 'gerente de estaci' in titulo_lower or 'subgerente de estaci' in titulo_lower or 'gerente de unidad de negocio' in titulo_lower:
             return 'gerente'
         if titulo == 'Gerente De Operaciones' and 'aqua car club' not in (emp.company or '').lower():
             return 'operaciones'
@@ -323,8 +322,8 @@ def _teams_del_jefe_zona(jefe):
     # ── Nivel 1: gerentes que reportan directamente al jefe (por FK o texto) ──
     teams_con_gerente = set(
         Employee.objects.filter(
+            Q(job_position__title__icontains='gerente de estaci') | Q(job_position__title__icontains='gerente de unidad de negocio'),
             team__in=STATION_TEAMS.keys(),
-            job_position__title__icontains='gerente de estaci',
             is_active=True,
         ).exclude(
             job_position__title__icontains='sub'
@@ -342,8 +341,8 @@ def _teams_del_jefe_zona(jefe):
     )
     teams_via_intermedio = set(
         Employee.objects.filter(
+            Q(job_position__title__icontains='gerente de estaci') | Q(job_position__title__icontains='gerente de unidad de negocio'),
             team__in=STATION_TEAMS.keys(),
-            job_position__title__icontains='gerente de estaci',
             leader_fk__in=intermedios_ids,
             is_active=True,
         ).values_list('team', flat=True)
@@ -352,8 +351,8 @@ def _teams_del_jefe_zona(jefe):
     # Estaciones sin gerente activo: buscar vía subgerentes (nivel 1 y 2)
     teams_con_gerente_any = set(
         Employee.objects.filter(
+            Q(job_position__title__icontains='gerente de estaci') | Q(job_position__title__icontains='gerente de unidad de negocio'),
             team__in=STATION_TEAMS.keys(),
-            job_position__title__icontains='gerente de estaci',
             is_active=True,
         ).exclude(
             job_position__title__icontains='sub'
@@ -386,10 +385,11 @@ def _subgerente_tiene_gerente(user):
         team_key = (emp.team or '').strip()
         if not team_key:
             return False
+        from django.db.models import Q
         return Employee.objects.filter(
+            Q(job_position__title__icontains='gerente de estaci') | Q(job_position__title__icontains='gerente de unidad de negocio'),
             team=team_key,
             is_active=True,
-            job_position__title__icontains='gerente de estaci',
         ).exclude(
             job_position__title__icontains='subgerente',
         ).exists()
@@ -413,7 +413,7 @@ def incentives_dashboard(request):
         titulo_lower = titulo.lower()
         dept_nombre = (emp.department.name if emp.department else '').lower()
         es_nominas = 'supervisor de nóminas' in titulo_lower or 'supervisor de nominas' in titulo_lower or 'nomina' in dept_nombre
-        es_gerente = 'gerente de estaci' in titulo_lower or 'subgerente de estaci' in titulo_lower
+        es_gerente = 'gerente de estaci' in titulo_lower or 'subgerente de estaci' in titulo_lower or 'gerente de unidad de negocio' in titulo_lower
         es_jefe_zona = 'jefe de zona' in titulo_lower
         es_gerente_ops = (
             titulo == 'Gerente De Operaciones'
@@ -543,7 +543,7 @@ def incentives_dashboard_admin(request):
         emp.incentivo_count = incentivo_counts.get(emp.id, 0)
         teams[team_key]['employees'].append(emp)
         titulo = (emp.job_position.title if emp.job_position else '').lower()
-        if 'gerente de estaci' in titulo and 'subgerente' not in titulo:
+        if ('gerente de estaci' in titulo or 'gerente de unidad de negocio' in titulo) and 'subgerente' not in titulo:
             if teams[team_key]['gerente'] is None:
                 teams[team_key]['gerente'] = f"{emp.first_name} {emp.last_name}".strip()
             if teams[team_key]['jefe_zona'] is None:
@@ -717,7 +717,7 @@ def incentives_dashboard_zona(request):
         emp.incentivo_count = incentivo_counts.get(emp.id, 0)
         teams[team_key]['employees'].append(emp)
         titulo = (emp.job_position.title if emp.job_position else '').lower()
-        if 'gerente de estaci' in titulo and 'subgerente' not in titulo and teams[team_key]['gerente'] is None:
+        if ('gerente de estaci' in titulo or 'gerente de unidad de negocio' in titulo) and 'subgerente' not in titulo and teams[team_key]['gerente'] is None:
             teams[team_key]['gerente'] = f"{emp.first_name} {emp.last_name}".strip()
         elif 'subgerente de estaci' in titulo:
             teams[team_key]['subgerentes'].append(f"{emp.first_name} {emp.last_name}".strip())
@@ -1811,7 +1811,7 @@ def toggle_incentivo(request):
     # Gerentes y subgerentes no reciben Diesel ni Mistery
     if tipo in ('Diesel', 'Mistery'):
         titulo_emp = (emp.job_position.title if emp.job_position else '').lower()
-        if 'gerente de estaci' in titulo_emp or 'subgerente de estaci' in titulo_emp:
+        if 'gerente de estaci' in titulo_emp or 'subgerente de estaci' in titulo_emp or 'gerente de unidad de negocio' in titulo_emp:
             return JsonResponse(
                 {'ok': False, 'error': f'Gerentes y subgerentes no aplican para {tipo}'},
                 status=400,
@@ -1922,7 +1922,7 @@ def semana_data(request):
             diesel_estacion_llena = [c['fecha'].isoformat() for c in conteos_diesel if c['count'] >= 2]
         # Para gerentes/subgerentes: devolver estado de venta desde DB (sin ir a SG12)
         titulo = (emp_obj.job_position.title if emp_obj.job_position else '').lower()
-        if 'gerente de estaci' in titulo or 'subgerente de estaci' in titulo:
+        if 'gerente de estaci' in titulo or 'subgerente de estaci' in titulo or 'gerente de unidad de negocio' in titulo:
             ind = IndicadorVentaSemanal.objects.filter(
                 team_key=(emp_obj.team or '').strip(),
                 week_start=semana_date,
@@ -2109,6 +2109,7 @@ def sync_venta_semana(request):
     """
     from datetime import date, timedelta
     from django.db import connection
+    from django.db.models import Q
     from django.core.cache import cache
     from apps.incentives.constants import SG12_COD_TO_TEAM_KEY
     import calendar as _calendar
@@ -2242,7 +2243,7 @@ def sync_venta_semana(request):
                     'verde_diesel': verde_diesel, 'vs_diesel': vs_diesel, 'ps_diesel': ps_diesel_ov,
                 }
                 if not semana_cerrada:
-                    empleados = list(Employee.objects.filter(is_active=True, team=team_key).exclude(job_position__title__icontains='gerente de estaci').values('id', 'seniority_raw'))
+                    empleados = list(Employee.objects.filter(is_active=True, team=team_key).exclude(Q(job_position__title__icontains='gerente de estaci') | Q(job_position__title__icontains='gerente de unidad de negocio')).values('id', 'seniority_raw'))
                     if empleados:
                         if verde:
                             for emp in empleados:
@@ -2292,7 +2293,7 @@ def sync_venta_semana(request):
                 empleados = list(
                     Employee.objects
                     .filter(is_active=True, team=team_key)
-                    .exclude(job_position__title__icontains='gerente de estaci')
+                    .exclude(Q(job_position__title__icontains='gerente de estaci') | Q(job_position__title__icontains='gerente de unidad de negocio'))
                     .values('id', 'seniority_raw')
                 )
                 if empleados:
@@ -2365,7 +2366,7 @@ def sync_venta_semana(request):
             empleados = list(
                 Employee.objects
                 .filter(is_active=True, team=team_key)
-                .exclude(job_position__title__icontains='gerente de estaci')
+                .exclude(Q(job_position__title__icontains='gerente de estaci') | Q(job_position__title__icontains='gerente de unidad de negocio'))
                 .values('id', 'seniority_raw')
             )
             if not empleados:
@@ -2431,6 +2432,7 @@ def sync_mistery_semana(request):
     """
     from datetime import date, timedelta
     from django.db import connections
+    from django.db.models import Q
     from apps.incentives.constants import SG12_COD_TO_TEAM_KEY
 
     rol = _get_rol_incentivos(request.user)
@@ -2504,6 +2506,7 @@ def sync_mistery_semana(request):
             Employee.objects.filter(is_active=True, team=team_key)
             .exclude(job_position__title__icontains='gerente de estaci')
             .exclude(job_position__title__icontains='subgerente de estaci')
+            .exclude(job_position__title__icontains='gerente de unidad de negocio')
             .values_list('id', flat=True)
         )
         if not empleados:
@@ -2829,7 +2832,7 @@ def desglose_bonos(request):
         if team_key not in STATION_TEAMS:
             continue
         titulo = (emp.job_position.title if emp.job_position else '').lower()
-        if 'gerente de estaci' in titulo and 'subgerente' not in titulo:
+        if ('gerente de estaci' in titulo or 'gerente de unidad de negocio' in titulo) and 'subgerente' not in titulo:
             station_gerente_emp[team_key] = emp
         elif 'subgerente de estaci' in titulo:
             station_subgerente_emps[team_key].append(emp)
@@ -3108,7 +3111,7 @@ def exportar_detalle_estacion_excel(request):
         if team_key not in STATION_TEAMS:
             continue
         titulo = (emp.job_position.title if emp.job_position else '').lower()
-        if 'gerente de estaci' in titulo and 'subgerente' not in titulo:
+        if ('gerente de estaci' in titulo or 'gerente de unidad de negocio' in titulo) and 'subgerente' not in titulo:
             station_gerente_emp[team_key] = emp
         elif 'subgerente de estaci' in titulo:
             station_subgerente_emps[team_key].append(emp)
@@ -3572,7 +3575,7 @@ def sync_ecv_semana(request):
     emp_sin_ecv = {}
     for emp in Employee.objects.filter(team__in=STATION_TEAMS.keys(), is_active=True).select_related('job_position'):
         titulo = (emp.job_position.title if emp.job_position else '').lower()
-        if ('gerente de estaci' in titulo or 'subgerente de estaci' in titulo) \
+        if ('gerente de estaci' in titulo or 'subgerente de estaci' in titulo or 'gerente de unidad de negocio' in titulo) \
                 and falta_lookup.get(emp.employee_number, 0) >= 1:
             emp_sin_ecv[str(emp.id)] = True
 
@@ -5190,7 +5193,7 @@ def exportar_layout_incentivos(request):
         tk = (emp.team or '').strip()
         if not tk:
             continue
-        if 'gerente de estaci' in titulo and 'subgerente' not in titulo:
+        if ('gerente de estaci' in titulo or 'gerente de unidad de negocio' in titulo) and 'subgerente' not in titulo:
             gerentes_por_team[tk].append(emp.id)
         elif 'subgerente de estaci' in titulo:
             subgerentes_por_team[tk].append(emp.id)
